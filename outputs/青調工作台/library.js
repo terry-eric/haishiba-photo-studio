@@ -1,0 +1,380 @@
+"use strict";
+
+const libraryDialog = $("library");
+const PAGE_SIZE = 24;
+const photoSuffix = /\.(avif|jpe?g|png|webp)$/i;
+const album = {
+  title: "", items: [], page: 0, selected: new Set(), known: null,
+  objectUrls: [], matches: [], pageItems: [], loading: false, batch: null, archive: null,
+};
+
+function setLibraryStatus(text) {
+  $("library-status").textContent = text;
+}
+
+function syncBatchControls() {
+  const busy = Boolean(album.batch);
+  const count = album.selected.size;
+  const mode = $("library-preset").value;
+  $("library-selected").textContent = `已選 ${count} 張`;
+  $("library-clear").disabled = busy || !count;
+  $("library-preview").disabled = busy || album.loading || !count;
+  $("library-preview").textContent = mode === "smart-raw" ? "辨識風格建議" : "預覽預設";
+  $("library-export").disabled = busy || album.loading || !count;
+  $("library-browse").disabled = busy || album.loading;
+  $("library-known").disabled = busy || album.loading;
+  $("library-check-page").disabled = busy || !album.pageItems.length;
+  $("library-check-results").disabled = busy || !album.matches.some(({ id }) => !album.selected.has(id));
+  $("library-preset").disabled = busy;
+  $("library-format").disabled = busy;
+  $("library-stop").hidden = !busy;
+  $("library-stop").disabled = busy && album.batch.stop;
+  $("library-close").disabled = busy;
+  $("library-download-partial").hidden = !album.archive;
+  $("library-download-partial").textContent = album.archive?.partial ? "下載已完成" : "下載 ZIP";
+  for (const control of $("library-grid").querySelectorAll("button,input")) control.disabled = busy || album.loading;
+}
+
+function resetThumbs() {
+  for (const url of album.objectUrls) URL.revokeObjectURL(url);
+  album.objectUrls = [];
+}
+
+function cardFor(photo) {
+  const card = document.createElement("article");
+  card.className = "library-card";
+  const label = document.createElement("label");
+  const thumb = document.createElement("span");
+  thumb.className = "library-thumb";
+  const fallback = document.createElement("span");
+  fallback.textContent = photo.raw ? "RAW" : photo.name.split(".").at(-1).toUpperCase();
+  thumb.append(fallback);
+  if (!photo.file || !photo.raw) {
+    const image = document.createElement("img");
+    image.alt = "";
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.setAttribute("aria-hidden", "true");
+    image.onload = () => image.removeAttribute("aria-hidden");
+    image.onerror = () => image.remove();
+    if (photo.file) {
+      image.src = URL.createObjectURL(photo.file);
+      album.objectUrls.push(image.src);
+    } else {
+      image.src = `./library/thumbnail/${photo.id}`;
+    }
+    thumb.append(image);
+  }
+  const check = document.createElement("input");
+  check.type = "checkbox";
+  check.checked = album.selected.has(photo.id);
+  check.setAttribute("aria-label", `選取 ${photo.relativePath}`);
+  check.onchange = () => {
+    if (check.checked) album.selected.add(photo.id);
+    else album.selected.delete(photo.id);
+    syncBatchControls();
+  };
+  thumb.append(check);
+  const bottom = document.createElement("span");
+  bottom.className = "library-card-bottom";
+  const name = document.createElement("strong");
+  name.textContent = photo.name;
+  name.title = photo.relativePath;
+  bottom.append(name, button("開啟", () => openLibraryPhoto(photo), `開啟 ${photo.relativePath}`));
+  label.append(thumb);
+  card.append(label, bottom);
+  return card;
+}
+
+function renderLibrary() {
+  resetThumbs();
+  const term = $("library-search").value.trim().toLocaleLowerCase();
+  const type = $("library-filter").value;
+  const matches = album.items.filter((photo) => {
+    if ((type === "raw" && !photo.raw) || (type === "image" && photo.raw)) return false;
+    return !term || photo.relativePath.toLocaleLowerCase().includes(term);
+  });
+  album.matches = matches;
+  const pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+  album.page = Math.min(album.page, pages - 1);
+  album.pageItems = matches.slice(album.page * PAGE_SIZE, (album.page + 1) * PAGE_SIZE);
+  $("library-grid").replaceChildren(...album.pageItems.map(cardFor));
+  $("library-empty").hidden = matches.length > 0;
+  $("library-empty").textContent = album.title ? "這個篩選條件沒有照片。" : "開啟資料夾後即可選取照片。";
+  $("library-page").textContent = matches.length ?
+    `${matches.length} 張 · ${album.page + 1}/${pages} 頁` : "0 張";
+  $("library-prev").disabled = album.page === 0;
+  $("library-next").disabled = album.page + 1 >= pages;
+  $("library-folder").textContent = album.title ? `${album.title} · ${album.items.length} 張照片` : "選擇照片資料夾";
+  syncBatchControls();
+}
+
+function setAlbum(title, items) {
+  album.title = title;
+  album.items = items.sort((a, b) => a.relativePath.localeCompare(b.relativePath, "zh-Hant", { numeric: true, sensitivity: "base" }));
+  album.selected.clear();
+  album.page = 0;
+  album.archive = null;
+  $("library-progress").hidden = true;
+  $("library-search").value = "";
+  $("library-filter").value = album.items.some((photo) => photo.raw) ? "raw" : "all";
+  $("library-errors").hidden = true;
+  $("library-styles").hidden = true;
+  setLibraryStatus(album.items.length ? "勾選照片後即可套用預設並批次匯出。" : "資料夾內沒有支援的照片格式。");
+  renderLibrary();
+}
+
+async function openKnownAlbum() {
+  if (album.loading || album.batch) return;
+  album.loading = true;
+  syncBatchControls();
+  setLibraryStatus("正在讀取資料夾…");
+  try {
+    const response = await fetch("./library/manifest");
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "無法讀取資料夾。");
+    setAlbum(result.name, result.items);
+  } catch (error) {
+    setLibraryStatus(error.message);
+  } finally {
+    album.loading = false;
+    syncBatchControls();
+  }
+}
+
+function selectedPhotos() {
+  return album.items.filter(({ id }) => album.selected.has(id));
+}
+
+async function libraryPhotoFile(photo) {
+  if (photo.file) return photo.file;
+  const response = await fetch(`./library/file/${photo.id}`);
+  if (!response.ok) throw new Error("照片無法讀取，可能已移動。");
+  const data = await response.blob();
+  return new File([data], photo.name, { type: data.type });
+}
+
+function reloadLibraryPresets() {
+  const select = $("library-preset");
+  const value = select.value;
+  const entries = [
+    ["neutral", "標準"], ["smart-raw", "AI 智慧選風格"],
+    ["current", "目前的全圖調整"],
+    ...Object.entries(DEVELOP_PRESETS).map(([key, preset]) => [key, preset.name]),
+    ...savedPresets.map((preset, index) => [`custom-${index}`, preset.name]),
+  ];
+  select.replaceChildren(...entries.map(([key, name]) => new Option(name, key)));
+  if (entries.some(([key]) => key === value)) select.value = value;
+}
+
+function selectedPreset() {
+  const select = $("library-preset");
+  const value = select.value;
+  let develop = freshDevelop();
+  if (value === "current") develop = structuredClone(activeDevelop());
+  if (Object.hasOwn(DEVELOP_PRESETS, value)) develop = readDevelop(DEVELOP_PRESETS[value]);
+  if (value.startsWith("custom-")) develop = readDevelop(savedPresets[Number(value.slice(7))]?.develop);
+  return { name: select.selectedOptions[0]?.textContent || "標準", develop, mode: value };
+}
+
+async function openLibraryPhoto(photo, preset = null) {
+  if (album.loading || album.batch) return;
+  album.loading = true;
+  syncBatchControls();
+  setLibraryStatus(`正在開啟 ${photo.name}…`);
+  try {
+    const file = await libraryPhotoFile(photo);
+    const opened = await openPhoto(file);
+    if (!opened) throw new Error($("status").textContent);
+    if (preset?.mode === "smart-raw") {
+      libraryDialog.close();
+      await reviewPhotoGrade(state.source);
+    } else if (preset) {
+      editImage(() => { state.global = preset.develop; }, `已預覽「${preset.name}」預設。`);
+    }
+    setLibraryStatus("");
+    if (libraryDialog.open) libraryDialog.close();
+  } catch (error) {
+    setLibraryStatus(error.message);
+  } finally {
+    album.loading = false;
+    syncBatchControls();
+  }
+}
+
+function safeArchiveName(value) {
+  return value.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").replace(/[. ]+$/g, "").slice(0, 90) || "照片";
+}
+
+function uniqueOutput(photo, ext, used) {
+  const original = safeArchiveName(photo.name.replace(/\.[^.]+$/, ""));
+  let name = `${original}-灰柴.${ext}`;
+  let number = 2;
+  while (used.has(name.toLowerCase())) name = `${original}-灰柴-${number++}.${ext}`;
+  used.add(name.toLowerCase());
+  return name;
+}
+
+function addBatchError(photo, error) {
+  const line = document.createElement("li");
+  line.textContent = `${photo.name}：${error.message}`;
+  $("library-errors").append(line);
+  $("library-errors").hidden = false;
+}
+
+function showBatchStyles(results) {
+  const count = new Map();
+  const lines = results.map(({ photo, sceneName, styleName }) => {
+    count.set(styleName, (count.get(styleName) ?? 0) + 1);
+    const line = document.createElement("li");
+    line.textContent = `${photo.relativePath} · ${sceneName} → ${styleName}`;
+    return line;
+  });
+  $("library-style-list").replaceChildren(...lines);
+  $("library-styles-summary").textContent = Array.from(count, ([name, total]) => `${name} ${total} 張`).join(" · ");
+  $("library-styles").hidden = !lines.length;
+}
+
+async function runLibraryBatch() {
+  if (album.batch || album.loading || !album.selected.size) return;
+  const files = selectedPhotos();
+  const preset = selectedPreset();
+  const prompt = savedGradePrompt;
+  const format = $("library-format").value;
+  const ext = format === "png" ? "png" : "jpg";
+  const batch = { stop: false };
+  album.batch = batch;
+  album.archive = null;
+  const progress = $("library-progress");
+  progress.value = 0;
+  progress.max = files.length;
+  progress.hidden = false;
+  $("library-errors").hidden = true;
+  $("library-errors").replaceChildren();
+  $("library-styles").hidden = true;
+  $("library-styles").open = false;
+  syncBatchControls();
+  let failed = 0;
+  const exports = [];
+  const styles = [];
+  const names = new Set();
+  try {
+    for (const [index, photo] of files.entries()) {
+      if (batch.stop) break;
+      setLibraryStatus(`正在套用「${preset.name}」 · ${index + 1}/${files.length} · ${photo.name}`);
+      let source;
+      try {
+        source = await decodePhotoSource(await libraryPhotoFile(photo));
+        const applied = preset.mode === "smart-raw" ? await suggestPhotoGrade(source, prompt) : { develop: preset.develop, regions: [] };
+        const masks = applied.regions.map((region, index) => gradeMask(region, index + 1));
+        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format });
+        exports.push({ filename: uniqueOutput(photo, ext, names), blob });
+        if (applied.styleName) styles.push({ photo, sceneName: applied.sceneName, styleName: applied.styleName });
+      } catch (error) {
+        failed++;
+        addBatchError(photo, error);
+      } finally {
+        source?.close?.();
+        progress.value = index + 1;
+      }
+    }
+    if (!exports.length) {
+      setLibraryStatus(batch.stop ? "批次已停止，沒有完成的照片。" : "沒有照片成功匯出。");
+      return;
+    }
+    setLibraryStatus(`已處理 ${exports.length} 張，正在建立 ZIP…`);
+    const blob = await makePhotoZip(exports);
+    const partial = batch.stop || failed > 0;
+    album.archive = { blob, partial, name: `${safeArchiveName(album.title)}-${safeArchiveName(preset.name)}-${exports.length}張.zip` };
+    if (styles.length) showBatchStyles(styles);
+    const note = failed ? `，${failed} 張失敗` : batch.stop ? "，其餘項目已停止" : "";
+    setLibraryStatus(`已完成 ${exports.length} 張 ${ext.toUpperCase()}${note}。ZIP 可下載。`);
+  } catch (error) {
+    setLibraryStatus(`無法建立 ZIP：${error.message}`);
+  } finally {
+    album.batch = null;
+    syncBatchControls();
+  }
+}
+
+$("open-library").onclick = () => {
+  reloadLibraryPresets();
+  libraryDialog.showModal();
+  renderLibrary();
+};
+$("library-close").onclick = () => libraryDialog.close();
+libraryDialog.addEventListener("cancel", (event) => { if (album.batch) event.preventDefault(); });
+$("library-known").onclick = openKnownAlbum;
+$("library-browse").onclick = () => $("library-directory").click();
+
+function localPhotos(files) {
+  const photos = [];
+  for (const [index, file] of Array.from(files).entries()) {
+    const raw = isRawName(file.name);
+    if (raw || photoSuffix.test(file.name)) {
+      photos.push({ id: `file-${index}`, name: file.name, relativePath: file.webkitRelativePath || file.name, raw, file });
+    }
+  }
+  return photos;
+}
+
+function openDroppedPhotos(files) {
+  const photos = localPhotos(files);
+  if (photos.length < 2 || album.loading || album.batch || state.busy) return false;
+  reloadLibraryPresets();
+  const allRaw = photos.every(({ raw }) => raw);
+  $("library-preset").value = allRaw ? "smart-raw" : "neutral";
+  setAlbum("拖入的照片", photos);
+  if (!allRaw) $("library-filter").value = "all";
+  for (const { id } of photos) album.selected.add(id);
+  renderLibrary();
+  if (!libraryDialog.open) libraryDialog.showModal();
+  return true;
+}
+
+$("library-directory").onchange = (event) => {
+  const first = event.target.files[0];
+  if (!first) return;
+  const title = first.webkitRelativePath?.split("/")[0] || "選取的資料夾";
+  const photos = localPhotos(event.target.files);
+  event.target.value = "";
+  setAlbum(title, photos);
+};
+$("library-filter").onchange = $("library-search").oninput = () => { album.page = 0; renderLibrary(); };
+$("library-preset").onchange = syncBatchControls;
+$("library-prev").onclick = () => { album.page--; renderLibrary(); };
+$("library-next").onclick = () => { album.page++; renderLibrary(); };
+$("library-check-page").onclick = () => {
+  for (const photo of album.pageItems) album.selected.add(photo.id);
+  renderLibrary();
+};
+$("library-check-results").onclick = () => {
+  for (const photo of album.matches) album.selected.add(photo.id);
+  renderLibrary();
+};
+$("library-clear").onclick = () => { album.selected.clear(); renderLibrary(); };
+$("library-preview").onclick = () => {
+  const photo = selectedPhotos()[0];
+  if (photo) openLibraryPhoto(photo, selectedPreset());
+};
+$("library-export").onclick = runLibraryBatch;
+$("library-stop").onclick = () => {
+  if (!album.batch) return;
+  album.batch.stop = true;
+  syncBatchControls();
+  setLibraryStatus("目前這張完成後停止。");
+};
+$("library-download-partial").onclick = () => {
+  if (album.archive) saveDownload(album.archive.blob, album.archive.name);
+};
+
+if (location.protocol !== "file:") {
+  fetch("./library/status").then(async (response) => {
+    if (!response.ok) return;
+    const status = await response.json();
+    if (!status.ready) return;
+    album.known = status.name;
+    $("library-known").textContent = status.name.includes("北海道") ? "開啟北海道" : `開啟 ${status.name}`;
+    $("library-known").hidden = false;
+  }).catch(() => {});
+}

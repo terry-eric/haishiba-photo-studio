@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#101d20">
+  <title>灰柴照片工作室</title>
+  <link rel="stylesheet" href="./studio.css">
+  <link rel="stylesheet" href="./library.css">
+  <script src="./develop.js?v=light-source" defer></script>
+  <script src="./raw-photo.js" defer></script>
+  <script src="./render.js?v=light-source" defer></script>
+  <script src="./studio.js?v=light-source" defer></script>
+  <script src="./ai-controls.js?v=mountain-feather" defer></script>
+  <script src="./crop-suggestion.js" defer></script>
+  <script src="./workspace-controls.js?v=move-crop" defer></script>
+  <script src="./selection-workflow.js" defer></script>
+  <script src="./zip.js" defer></script>
+  <script src="./library.js?v=smart-mixed" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="identity">
+      <span class="mark" aria-hidden="true"></span>
+      <h1>灰柴照片工作室</h1>
+    </div>
+    <div class="file-actions">
+      <button type="button" id="open-library">照片庫</button>
+      <button type="button" id="open">開啟照片</button>
+      <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/avif,.3fr,.arw,.cr2,.cr3,.crw,.dng,.erf,.iiq,.kdc,.mef,.mos,.mrw,.nef,.nrw,.orf,.pef,.raf,.raw,.rw2,.rwl,.sr2,.srf,.srw,.x3f" hidden>
+      <details class="project-menu">
+        <summary>專案</summary>
+        <div class="project-actions">
+          <button type="button" id="project-open">開啟編輯檔</button>
+          <button type="button" id="project-save" disabled>儲存編輯檔</button>
+          <input id="project-file" type="file" accept=".qingtone,application/json" hidden>
+          <label for="export-format">匯出格式</label>
+          <select id="export-format" aria-label="匯出格式"><option value="jpeg">JPG</option><option value="png">PNG</option></select>
+        </div>
+      </details>
+      <button type="button" id="export" class="primary" disabled>匯出 JPG</button>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="viewer" aria-label="照片預覽">
+      <div class="viewer-top">
+        <div class="photo-title">
+          <strong id="filename">選擇照片</strong>
+          <span id="dimensions">RAW · JPG · PNG · WebP · AVIF</span>
+        </div>
+        <div class="segmented compare" role="group" aria-label="原圖對比">
+          <button type="button" data-view="0" aria-pressed="false" disabled>原圖</button>
+          <button type="button" data-view="2" aria-pressed="false" disabled>分割</button>
+          <button type="button" data-view="1" aria-pressed="true" disabled>調色</button>
+        </div>
+        <div class="segmented zoom-controls" id="zoom-controls" role="group" aria-label="照片縮放" hidden>
+          <button type="button" id="zoom-out" aria-label="縮小照片" title="縮小照片">−</button>
+          <output id="zoom-level" aria-label="縮放比例">100%</output>
+          <button type="button" id="zoom-in" aria-label="放大照片" title="放大照片">＋</button>
+          <button type="button" id="zoom-fit" title="回到完整照片">符合畫面</button>
+          <button type="button" id="zoom-actual" aria-label="原始像素 1:1" title="以原始像素查看">1:1</button>
+          <button type="button" id="zoom-pan" aria-pressed="false" title="開啟後可拖曳平移照片">平移</button>
+        </div>
+      </div>
+      <div class="stage" id="stage">
+        <button type="button" class="drop-prompt" id="drop-prompt">
+          <span class="drop-icon" aria-hidden="true">＋</span>
+          <strong>拖曳或選擇照片</strong>
+          <span>直接在瀏覽器處理</span>
+        </button>
+        <div class="frame" id="frame" hidden>
+          <canvas id="preview" aria-label="調色照片"></canvas>
+          <canvas id="guide" aria-label="拖曳建立遮色片或在照片上取色"></canvas>
+          <div id="split-line" class="split-line" hidden><span>↔</span></div>
+        </div>
+      </div>
+    </section>
+    <aside class="controls" id="controls-panel" aria-label="遮色片與調色">
+      <div class="control-nav">
+        <div class="segmented" role="group" aria-label="編輯工具">
+          <button type="button" data-panel="masks" aria-pressed="true">遮色片</button>
+          <button type="button" data-panel="global" aria-pressed="false">全圖</button>
+          <button type="button" data-panel="crop" aria-pressed="false">裁切</button>
+        </div>
+        <div class="mask-create" role="group" aria-label="新增遮色片">
+          <button type="button" id="add-light" disabled>＋ 光源</button>
+          <button type="button" id="add-gradient" disabled>＋ 漸層</button>
+          <button type="button" id="add" class="accent" disabled>＋ 遮色片</button>
+        </div>
+      </div>
+      <div class="viewer-tools" role="group" aria-label="預覽控制">
+        <p id="status" role="status" aria-live="polite">開啟照片後建立遮色片。</p>
+        <label class="split-control" id="split-control" hidden>
+          分割位置 <input id="split-position" type="range" min="2" max="98" value="50" aria-label="分割位置">
+        </label>
+        <div class="history" role="group" aria-label="編輯歷史">
+          <button type="button" id="undo" disabled>復原</button>
+          <button type="button" id="redo" disabled>重做</button>
+        </div>
+      </div>
+      <section class="panel selection-workflow" id="selection-workflow" aria-labelledby="selection-heading" hidden>
+        <h2 id="selection-heading">選圖流程</h2>
+        <ol class="selection-steps">
+          <li><button type="button" data-selection-step="1">主體</button></li>
+          <li><button type="button" data-selection-step="2">構圖與延伸</button></li>
+          <li><button type="button" data-selection-step="3">調色與遮色片</button></li>
+        </ol>
+        <div id="selection-step-1">
+          <label>主體名稱 <input id="selection-subject-name" maxlength="40" placeholder="例：小樽運河的水面與倒影"></label>
+          <p class="help" id="selection-candidate" aria-live="polite">辨識或手動畫出第一眼應該看到的主體。</p>
+          <div class="selection-actions">
+            <button type="button" id="selection-subject-ai">AI 找主體</button>
+            <button type="button" id="selection-subject-draw">手動畫範圍</button>
+            <button type="button" id="selection-subject-confirm" class="accent">確認主體</button>
+          </div>
+        </div>
+        <div id="selection-step-2" hidden>
+          <p class="help">保留能帶向主體的線條、交代環境的景物，以及讓主體有空間的留白。比較原框和候選裁切，檢查邊緣干擾。</p>
+          <p class="help" id="selection-compose-status" role="status"></p>
+          <div class="selection-actions">
+            <button type="button" id="selection-compose">比較裁切</button>
+            <button type="button" id="selection-keep-frame">回到原框</button>
+            <button type="button" id="selection-frame-confirm" class="accent">確認保留範圍</button>
+          </div>
+        </div>
+        <div id="selection-step-3" hidden>
+          <p class="help" id="selection-grade-note"></p>
+          <div class="selection-actions">
+            <button type="button" id="selection-grade" class="accent">分析調色與遮色片</button>
+            <button type="button" id="selection-masks">查看遮色片</button>
+          </div>
+        </div>
+        <details class="selection-source">
+          <summary>構圖 Skill 與來源</summary>
+          <p>Photo Composition Critic，由 Erich Owens 提供，採 MIT 授權。工作室採用其中的焦點、視線動線、留白與邊緣檢查。</p>
+          <p><a href="./third_party/photo-composition-critic/SKILL.md" target="_blank" rel="noopener">內建 Skill 原文</a> ·
+            <a href="./third_party/photo-composition-critic/references/composition-theory.md" target="_blank" rel="noopener">構圖理論</a> ·
+            <a href="./third_party/photo-composition-critic/LICENSE" target="_blank" rel="noopener">MIT 授權</a> ·
+            <a href="https://github.com/curiositech/some_claude_skills/blob/f3688811a5be25896a1522bb3161532728d2db30/.claude/skills/photo-composition-critic/SKILL.md" target="_blank" rel="noopener">GitHub 原始來源</a></p>
+        </details>
+      </section>
+      <section class="panel ai-grade-details" id="ai-grade-details" aria-label="AI 調色" hidden>
+        <button type="button" id="ai-grade-analyze" class="accent" hidden>AI 自動調色</button>
+        <button type="button" id="ai-grade-apply" class="primary" aria-pressed="false" aria-describedby="ai-grade-summary" hidden>啟用 AI 調色</button>
+        <p id="ai-grade-summary" class="help" role="status" hidden></p>
+        <details id="ai-grade-plan" hidden>
+          <summary>查看遮色片調整順序</summary>
+          <ol id="ai-grade-regions"></ol>
+        </details>
+        <details id="ai-grade-prompt">
+          <summary>調色 Prompt</summary>
+          <label for="grade-prompt-text">我的預設指令</label>
+          <textarea id="grade-prompt-text" rows="10" spellcheck="false" aria-describedby="grade-prompt-help"></textarea>
+          <p class="help" id="grade-prompt-help">「分區調色：拉開主體與背景」會依原有色彩分開調整兩區。用「色彩強度」控制幅度。</p>
+          <details class="grade-prompt-help">
+            <summary>支援的寫法</summary>
+            <p id="grade-prompt-styles"></p>
+            <p>色彩強度可填自然、中、高。分區調色可填自動、拉開主體與背景。選片記錄整組照片的挑選條件。</p>
+            <p>區域可填主體、背景、雪地、天空。指令可填自動、不調整、提亮、壓暗、加飽和、降飽和、偏冷、偏暖、加對比、降對比、保留亮部。</p>
+          </details>
+          <div class="grade-prompt-actions">
+            <button type="button" id="grade-prompt-save">儲存為預設</button>
+            <button type="button" class="quiet" id="grade-prompt-reset">恢復內建</button>
+          </div>
+          <p class="help" id="grade-prompt-status" role="status" hidden></p>
+        </details>
+      </section>
+      <div id="mask-panels" class="control-panels">
+      <section class="panel layers">
+        <div class="section-top"><h2>遮色片</h2></div>
+        <div class="ai-mask-actions" role="group" aria-label="AI 遮色片">
+          <button type="button" id="ai-sky" disabled>AI 選天空</button>
+          <button type="button" id="ai-subject" disabled>AI 選主體</button>
+        </div>
+        <p class="help ai-note" id="ai-model-note" hidden></p>
+        <div id="mask-list" class="mask-list"><p class="empty">開啟照片以開始局部調色。</p></div>
+      </section>
+      <section class="panel editor-panel" id="settings" hidden>
+        <div class="section-top"><h2>選取範圍</h2><label class="switch"><input type="checkbox" id="overlay"><span>顯示遮罩</span></label></div>
+        <div class="mask-actions">
+          <button type="button" id="rename">重新命名</button>
+          <button type="button" id="duplicate">複製</button>
+          <label class="switch"><input id="invert" type="checkbox"> 反轉</label>
+        </div>
+        <div id="components" class="components"></div>
+        <div class="component-actions">
+          <button type="button" id="add-component">＋ 範圍</button>
+          <label class="operation" id="operation-label" hidden><span>運算</span>
+            <select id="component-mode" aria-label="範圍運算"><option value="add">相加</option><option value="subtract">相減</option><option value="intersect">交集</option></select>
+          </label>
+          <button type="button" class="quiet" id="remove-component" hidden>移除範圍</button>
+        </div>
+        <div class="tools" role="group" aria-label="遮色片工具">
+          <button type="button" data-tool="rect" aria-pressed="true">矩形</button>
+          <button type="button" data-tool="ellipse" aria-pressed="false">橢圓</button>
+          <button type="button" data-tool="linear" aria-pressed="false">漸層</button>
+          <button type="button" data-tool="brush" aria-pressed="false">筆刷</button>
+          <button type="button" data-tool="color" aria-pressed="false">色彩</button>
+        </div>
+        <div class="component-actions" id="gradient-tools" hidden>
+          <button type="button" id="gradient-reverse">反轉漸層方向</button>
+        </div>
+        <div id="light-tools" hidden></div>
+        <div class="brush-controls" id="brush" hidden>
+          <div class="segmented" role="group" aria-label="筆刷模式">
+            <button type="button" data-brush="paint" aria-pressed="true">塗抹</button>
+            <button type="button" data-brush="erase" aria-pressed="false">擦除</button>
+          </div>
+          <label class="range"><span>筆刷大小</span><output id="brush-value">12%</output><input id="brush-size" type="range" min="2" max="36" value="12" aria-label="筆刷大小"></label>
+        </div>
+        <div id="spatial-sliders"></div>
+        <div class="color-key">
+          <button type="button" id="pick" aria-pressed="false"><span id="swatch" class="swatch"></span><span id="pick-label">吸管取色</span></button>
+          <button type="button" id="clear-color" class="quiet" hidden>清除取色</button>
+        </div>
+        <div id="color-sliders" hidden></div>
+        <p class="help" id="hint"></p>
+      </section>
+      <section class="panel editor-panel" id="adjustments" hidden>
+        <div class="section-top"><h2>局部調整</h2><button type="button" id="reset" class="quiet">重設數值</button></div>
+        <div class="mask-actions">
+          <button type="button" id="mask-compare" aria-pressed="false">對照遮色片</button>
+          <button type="button" id="subject-brighten" class="accent" hidden>提亮主體</button>
+        </div>
+        <div id="adjust-sliders"></div>
+      </section>
+      </div>
+      <div id="global-panels" class="control-panels" hidden>
+        <section class="panel">
+          <div class="section-top"><h2>全圖調整</h2><button type="button" id="reset-global" class="quiet">重設全圖</button></div>
+          <p id="global-empty" class="empty">開啟照片以開始調色。</p>
+          <div id="global-fields" hidden>
+            <div class="preset-row">
+              <select id="presets" aria-label="調色預設">
+                <option value="">選擇預設</option>
+              </select>
+              <button type="button" id="save-preset">存為預設</button>
+            </div>
+            <div id="global-sliders"></div>
+          </div>
+        </section>
+        <section class="panel" id="curve-panel" hidden>
+          <div class="section-top"><h2>色調曲線</h2><button type="button" id="reset-curve" class="quiet">重設曲線</button></div>
+          <div class="segmented curve-tabs" role="group" aria-label="曲線色版">
+            <button type="button" data-curve="0" aria-pressed="true">RGB</button>
+            <button type="button" data-curve="1" aria-pressed="false">紅</button>
+            <button type="button" data-curve="2" aria-pressed="false">綠</button>
+            <button type="button" data-curve="3" aria-pressed="false">藍</button>
+          </div>
+          <canvas id="curve" width="300" height="150" aria-label="拖曳曲線上的控制點"></canvas>
+        </section>
+        <section class="panel" id="mixer-panel" hidden>
+          <div class="section-top"><h2>HSL 混色</h2>
+            <select id="hsl-band" aria-label="混色色段">
+              <option value="0">紅</option><option value="1">橙</option><option value="2">黃</option><option value="3">綠</option>
+              <option value="4">青</option><option value="5">藍</option><option value="6">紫</option><option value="7">洋紅</option>
+            </select>
+          </div>
+          <div id="hsl-sliders"></div>
+        </section>
+      </div>
+      <div id="crop-panels" class="control-panels" hidden>
+        <section class="panel">
+          <div class="section-top"><h2>裁切與旋轉</h2></div>
+          <p id="crop-empty" class="empty">開啟照片以開始裁切。</p>
+          <div id="crop-fields" hidden>
+            <div class="crop-row">
+              <button type="button" id="rotate-left">↶ 左轉</button>
+              <button type="button" id="rotate-right">↷ 右轉</button>
+            </div>
+            <label class="operation"><span>比例</span>
+              <select id="crop-ratio" aria-label="裁切比例">
+                <option value="free">自由</option><option value="original">原始</option><option value="1">1:1</option>
+                <option value="1.5">3:2</option><option value="1.3333333333">4:3</option><option value="1.7777777778">16:9</option><option value="0.8">4:5</option>
+              </select>
+            </label>
+            <div class="crop-row" aria-label="裁切預覽工具">
+              <button type="button" id="crop-move" aria-pressed="false">移動裁切框</button>
+              <button type="button" id="crop-suggest">構圖建議</button>
+              <button type="button" id="crop-preview" aria-pressed="false">預覽裁後</button>
+            </div>
+            <p id="crop-suggestion-status" class="help" role="status" hidden></p>
+            <div class="crop-row">
+              <button type="button" id="crop-reset">重設裁切</button>
+              <button type="button" id="crop-apply" class="accent">套用裁切</button>
+            </div>
+            <p id="crop-size" class="help"></p>
+            <p class="help">拖曳框內可移動位置，拖曳框外可重畫。啟用「移動裁切框」後也可用方向鍵微調。</p>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </main>
+  <dialog id="library" aria-labelledby="library-title">
+    <section class="library-shell">
+      <header class="library-heading">
+        <div><h2 id="library-title">照片庫</h2><p id="library-folder">選擇照片資料夾</p></div>
+        <button id="library-close" type="button">回編輯</button>
+      </header>
+      <div class="library-tools">
+        <button type="button" id="library-known" class="accent" hidden>北海道</button>
+        <button type="button" id="library-browse">開啟資料夾</button>
+        <input type="file" id="library-directory" webkitdirectory multiple hidden>
+        <label class="library-search"><span class="visually-hidden">搜尋檔名</span><input type="search" id="library-search" placeholder="搜尋檔名"></label>
+        <select id="library-filter" aria-label="檔案類型">
+          <option value="raw">RAW</option><option value="all">全部照片</option><option value="image">JPG、PNG 等</option>
+        </select>
+      </div>
+      <div class="library-photo-area">
+        <div id="library-grid" class="library-grid"></div>
+        <p id="library-empty" class="library-empty">開啟資料夾後即可選取照片。</p>
+      </div>
+      <div class="library-paging">
+        <button type="button" id="library-prev" aria-label="照片庫上一頁" disabled>上一頁</button>
+        <span id="library-page">0 張</span>
+        <button type="button" id="library-next" aria-label="照片庫下一頁" disabled>下一頁</button>
+        <button type="button" id="library-check-page" class="quiet" disabled>全選本頁</button>
+        <button type="button" id="library-check-results" class="quiet" disabled>全選篩選結果</button>
+      </div>
+      <section class="library-batch" aria-label="批次套用與匯出">
+        <div class="batch-fields">
+          <label class="batch-field"><span>調色預設</span><select id="library-preset" aria-label="批次調色預設"></select></label>
+          <label class="batch-field batch-format"><span>格式</span>
+            <select id="library-format" aria-label="批次匯出格式">
+              <option value="jpeg">JPG</option><option value="png">PNG</option>
+            </select>
+          </label>
+        </div>
+        <div class="batch-actions">
+          <strong id="library-selected">已選 0 張</strong>
+          <button type="button" id="library-clear" class="quiet" disabled>清除</button>
+          <button type="button" id="library-preview" disabled>預覽預設</button>
+          <button type="button" id="library-export" class="primary" disabled>批次匯出</button>
+          <button type="button" id="library-stop" hidden>停止批次</button>
+          <button type="button" id="library-download-partial" hidden>下載已完成</button>
+        </div>
+        <progress id="library-progress" hidden max="1" value="0"></progress>
+        <p id="library-status" class="help" role="status" aria-live="polite"></p>
+        <ul id="library-errors" class="library-errors" hidden></ul>
+        <details id="library-styles" hidden>
+          <summary id="library-styles-summary">查看各照片套用的風格</summary>
+          <ul id="library-style-list"></ul>
+        </details>
+      </section>
+    </section>
+  </dialog>
+  <dialog id="name-dialog">
+    <form method="dialog">
+      <label for="name-input" id="name-label">名稱</label>
+      <input id="name-input" maxlength="50" required>
+      <div><button value="cancel" formnovalidate>取消</button><button value="save" class="primary">儲存</button></div>
+    </form>
+  </dialog>
+</body>
+</html>
