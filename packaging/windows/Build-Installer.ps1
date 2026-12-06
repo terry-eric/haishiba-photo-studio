@@ -1,5 +1,5 @@
 param(
-    [string]$Version = '0.1.0',
+    [string]$Version = '0.1.1',
     [Parameter(Mandatory = $true)][string]$Iscc
 )
 
@@ -70,6 +70,14 @@ $clip = Get-Download 'scene-clip.onnx' 'https://huggingface.co/Xenova/clip-vit-b
 $foreground = Get-Download 'u2netp.onnx' 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx' '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8'
 Copy-Item -LiteralPath $clip,$foreground -Destination $AiRuntime
 
+$segformerRevision = 'd3e5499fa8701ff0453ca940a8dfeae39b2f1504'
+$segformerSource = "https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/resolve/$segformerRevision"
+$researchSky = Get-Download 'segformer-research.onnx' "$segformerSource/onnx/model.onnx" '3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2'
+$segformerLicense = Get-Download 'SegFormer-LICENSE.txt' 'https://raw.githubusercontent.com/NVlabs/SegFormer/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE' 'f549820c06519e3105e5174a2fd7285224ffd2268a7f879a843b1a255fd04a61'
+Copy-Item -LiteralPath $segformerLicense -Destination $Web
+Copy-Item -LiteralPath (Get-Download 'SegFormer-Xenova-model-card.md' "$segformerSource/README.md" 'a746a8d3e8725d395217d4e93bc25d3890c4fefc13c1301d7983833a11fb703d') -Destination $Licenses
+Copy-Item -LiteralPath (Get-Download 'SegFormer-NVIDIA-model-card.md' 'https://huggingface.co/nvidia/segformer-b0-finetuned-ade-512-512/resolve/489d5cd81a0b59fab9b7ea758d3548ebe99677da/README.md' 'a738172c9395b26f14e1981f6a95885085cc1239210446d752bf30ad6a9b8538') -Destination $Licenses
+
 $librawRevision = 'b93f6e45c194f5df9b02a43b1af9a54b4f41f33f'
 Copy-Item -LiteralPath (Get-Download "LibRaw-$librawRevision-source.zip" "https://codeload.github.com/LibRaw/LibRaw/zip/$librawRevision") -Destination $Licenses
 Copy-Item -LiteralPath (Get-Download 'U-2-Net-LICENSE.txt' 'https://raw.githubusercontent.com/xuebinqin/U-2-Net/master/LICENSE') -Destination $Licenses
@@ -97,6 +105,6 @@ try {
 if ($LASTEXITCODE) { throw 'Bundled Python dependencies did not load.' }
 $Asset = Join-Path $Output "HaishibaPhotoStudio-$Version-win-x64-setup.exe"
 if (Test-Path -LiteralPath $Asset) { throw "Installer already exists: $Asset" }
-& $Iscc "/DAppVersion=$Version" "/DPayload=$Payload" "/DOutputDir=$Output" (Join-Path $PSScriptRoot 'Studio.iss')
+& $Iscc "/DAppVersion=$Version" "/DPayload=$Payload" "/DOutputDir=$Output" "/DResearchSkyFile=$researchSky" (Join-Path $PSScriptRoot 'Studio.iss')
 if ($LASTEXITCODE -or !(Test-Path -LiteralPath $Asset)) { throw 'Installer build failed.' }
 Write-Output $Asset

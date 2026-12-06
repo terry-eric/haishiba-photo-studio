@@ -262,6 +262,7 @@ async function separateGradeColors(preview, regions, prompt) {
 
 function syncAiControls() {
   const any = aiAvailable.sky || aiAvailable.subject;
+  for (const notice of document.querySelectorAll("[data-segformer-notice]")) notice.hidden = !aiAvailable.researchSky;
   $("ai-model-note").hidden = any;
   $("ai-model-note").textContent = location.protocol === "file:" ? "在本機預覽開啟工作台以使用 AI。" : "本機 AI 模型尚未就緒。";
   for (const [kind, tool] of Object.entries(aiTools)) {

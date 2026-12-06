@@ -27,6 +27,7 @@ const assets = new Map([
   ["/selection-workflow.js", ["selection-workflow.js", "text/javascript; charset=utf-8"]],
   ["/crop-suggestion.js", ["crop-suggestion.js", "text/javascript; charset=utf-8"]],
   ["/ai-controls.js", ["ai-controls.js", "text/javascript; charset=utf-8"]],
+  ["/SegFormer-LICENSE.txt", ["SegFormer-LICENSE.txt", "text/plain; charset=utf-8"]],
   ["/raw-photo.js", ["raw-photo.js", "text/javascript; charset=utf-8"]],
   ["/library.js", ["library.js", "text/javascript; charset=utf-8"]],
   ["/live-control.js", ["live-control.js", "text/javascript; charset=utf-8"]],

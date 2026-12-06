@@ -22,7 +22,7 @@ const SCENE_GROUPS = [
 ];
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
-const modelFile = { sky: join(runtime, "sky.onnx"), subject: join(runtime, "subject.onnx"),
+const modelFile = { sky: join(runtime, "sky.onnx"), researchSky: join(runtime, "segformer-research.onnx"), subject: join(runtime, "subject.onnx"),
   portableSubject: join(runtime, "u2netp.onnx") };
 const models = new Map();
 let recentPhoto = null;
@@ -36,9 +36,10 @@ export async function segmentationStatus() {
     return { sky: false, subject: false, saliency: false };
   }
   const checks = await Promise.all(Object.values(modelFile).map((path) => access(path).then(() => true, () => false)));
-  const [sky, standardSubject, portableSubject] = checks;
+  const [localSky, researchSky, standardSubject, portableSubject] = checks;
+  const sky = localSky || researchSky;
   const saliency = standardSubject || portableSubject;
-  return { sky, subject: sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
+  return { sky, researchSky, subject: sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
 }
 
 function loadModel(kind) {
@@ -266,10 +267,11 @@ function encodeRegion(mask, guide, scene, coverage = rasterCoverage(mask)) {
   return { width, height, data: Buffer.from(mask).toString("base64"), coverage, scene };
 }
 
-export async function segmentPhoto(kind, bytes, { sky, saliency, portableSubject, semanticFirst = false }) {
+export async function segmentPhoto(kind, bytes, { sky, researchSky, saliency, portableSubject, semanticFirst = false }) {
   const { predict, guidePixels } = await photoAnalysis(bytes);
+  const skyModel = researchSky ? "researchSky" : "sky";
   if (kind === "subject" && sky && (semanticFirst || !saliency)) {
-    const logits = await predict("sky");
+    const logits = await predict(skyModel);
     const group = sceneSubject(logits);
     if (group) {
       const mask = rasterize(modelProbability(logits, group.classes), guidePixels, kind);
@@ -279,14 +281,14 @@ export async function segmentPhoto(kind, bytes, { sky, saliency, portableSubject
     if (!saliency) return encodeRegion(new Uint8Array(guidePixels.info.width * guidePixels.info.height), guidePixels, null);
   }
   const portable = kind === "subject" && portableSubject;
-  let estimated = kind === "sky" ? modelProbability(await predict("sky"), [SKY_CLASS]) :
+  let estimated = kind === "sky" ? modelProbability(await predict(skyModel), [SKY_CLASS]) :
     foregroundProbability(await predict(portable ? "portableSubject" : "subject"), portable);
   let scene = null;
   if (kind === "subject") {
     const detected = estimated.probability.reduce((count, value) => count + Number(value > 0.5), 0);
     const ratio = detected / estimated.probability.length;
     if (sky && (ratio < 0.002 || ratio > 0.985)) {
-      const logits = await predict("sky");
+      const logits = await predict(skyModel);
       const group = sceneSubject(logits);
       if (group) {
         scene = group.name;
@@ -332,7 +334,7 @@ function subjectEdit(subject, light) {
 
 export async function segmentGrade(bytes, scene, capabilities) {
   const { predict, guidePixels: guide } = await photoAnalysis(bytes);
-  const logits = capabilities.sky ? await predict("sky") : null;
+  const logits = capabilities.sky ? await predict(capabilities.researchSky ? "researchSky" : "sky") : null;
   const semanticMask = (labels, kind = "subject") => rasterize(modelProbability(logits, labels), guide, kind);
   const sky = logits ? semanticMask([SKY_CLASS], "sky") : new Uint8Array(guide.info.width * guide.info.height);
   const preferred = { water: "water", portrait: "person", garden: "trees" }[scene];

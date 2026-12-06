@@ -29,6 +29,15 @@ Windows 安裝版另隨附下列元件
   Inno Setup 6 — https://jrsoftware.org/inno-setup
      安裝程式以 Inno Setup 產生。
 
+選裝模型：SegFormer AI 選天空（限非商業研究或評估）
+  SegFormer B0 由 NVIDIA 發布，以 ADE20K 微調。模型與其衍生版本僅限非商業研究或評估。
+  完整且未修改的 NVIDIA 授權位於 outputs/studio/SegFormer-LICENSE.txt。
+  https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE
+  原始模型：https://huggingface.co/nvidia/segformer-b0-finetuned-ade-512-512
+  Xenova ONNX 轉檔：https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/tree/d3e5499fa8701ff0453ca940a8dfeae39b2f1504
+  上游與轉檔模型卡收錄於 licenses/SegFormer-*-model-card.md。
+  選裝後，模型用於 AI 遮色片與自動調色的場景分區。
+
 Windows 先決條件
   Microsoft Visual C++ v14 Redistributable（x64）
      若系統缺少已驗證版本，安裝程式從 Microsoft 下載原廠套件。

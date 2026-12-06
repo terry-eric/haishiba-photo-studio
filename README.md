@@ -6,6 +6,8 @@
 
 安裝檔已附所需的 Node.js、Python、RAW 解碼器與離線 AI 模型。如果電腦缺少新版 [Microsoft Visual C++ x64 執行環境](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)，安裝程式會從 Microsoft 下載，這一步需網路與管理員授權。公開版配備 U²-NetP 主體遮色片與 CLIP 場景調色，天空可以用手動遮色片或漸層調整。第三方授權與來源可從開始功能表的「第三方授權」開啟。要結束背景工作室，可從 Windows 通知區的圖示選「結束工作室」。
 
+安裝程式預設勾選「SegFormer AI 選天空（限非商業研究或評估）」。其他用途請在安裝時取消勾選。選裝後可使用 AI 天空遮色片，AI 自動調色與照片庫的 AI 智慧選風格也會使用模型做場景分區。模型隨同一份安裝檔提供。若要重新選擇，可再執行安裝程式。 [NVIDIA 完整授權](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE)
+
 本機執行的照片調色工具，可開啟 JPG、PNG 等常用圖片與相機 RAW，使用分割對照檢查調整。照片庫支援預設套用及批次匯出。局部工具包括遮色片、線性漸層與可調方向的補光。
 
 ## 選圖流程

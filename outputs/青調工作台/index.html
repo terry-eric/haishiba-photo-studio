@@ -148,6 +148,7 @@
       </details>
       <section class="panel ai-grade-details" id="ai-grade-details" aria-label="AI 調色" hidden>
         <button type="button" id="ai-grade-analyze" class="accent" hidden>AI 自動調色</button>
+        <p class="help" data-segformer-notice hidden>AI 調色的場景分區使用 SegFormer，限非商業研究或評估。</p>
         <p id="ai-grade-progress" class="help" role="status" hidden></p>
         <p id="ai-grade-summary" class="help" role="status" hidden></p>
         <p id="ai-compose-summary" class="help" hidden></p>
@@ -186,6 +187,7 @@
           <button type="button" id="ai-sky" disabled>AI 選天空</button>
           <button type="button" id="ai-subject" disabled>AI 選主體</button>
         </div>
+        <p class="help" data-segformer-notice hidden>SegFormer 遮色片限非商業研究或評估。<a href="./SegFormer-LICENSE.txt" target="_blank" rel="noopener">完整原授權</a></p>
         <p class="help ai-note" id="ai-model-note" hidden></p>
         <div id="mask-list" class="mask-list"><p class="empty">開啟照片以開始局部調色。</p></div>
       </section>
@@ -350,6 +352,7 @@
           <button type="button" id="library-download-partial" hidden>下載已完成</button>
         </div>
         <progress id="library-progress" hidden max="1" value="0"></progress>
+        <p class="help" data-segformer-notice hidden>AI 智慧選風格的場景分區使用 SegFormer，限非商業研究或評估。</p>
         <p id="library-status" class="help" role="status" aria-live="polite"></p>
         <ul id="library-errors" class="library-errors" hidden></ul>
         <details id="library-plans" hidden>

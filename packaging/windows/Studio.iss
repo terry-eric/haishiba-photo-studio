@@ -7,6 +7,7 @@ AppPublisherURL=https://github.com/terry-eric/haishiba-photo-studio
 DefaultDirName={localappdata}\Programs\HaishibaPhotoStudio
 DefaultGroupName=灰柴照片工作室
 DisableProgramGroupPage=yes
+UsePreviousTasks=no
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -20,8 +21,15 @@ CloseApplications=no
 SetupMutex=HaishibaPhotoStudioInstaller
 WizardStyle=modern
 
+[Tasks]
+Name: researchsky; Description: "SegFormer AI 選天空（限非商業研究或評估）"; GroupDescription: "選裝的研究功能。其他用途請取消下方勾選。"
+
 [Files]
 Source: "{#Payload}\*"; DestDir: "{app}"; Excludes: "\work\qingtone-ai\node_modules\onnxruntime-node\bin\napi-v6\darwin,\work\qingtone-ai\node_modules\onnxruntime-node\bin\napi-v6\linux,\work\qingtone-ai\node_modules\onnxruntime-node\bin\napi-v6\win32\arm64"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ResearchSkyFile}"; DestDir: "{app}\work\qingtone-ai"; DestName: "segformer-research.onnx"; Flags: ignoreversion; Tasks: researchsky
+
+[InstallDelete]
+Type: files; Name: "{app}\work\qingtone-ai\segformer-research.onnx"; Check: not WizardIsTaskSelected('researchsky')
 
 [Icons]
 Name: "{group}\灰柴照片工作室"; Filename: "{app}\HaishibaPhotoStudio.exe"
@@ -31,7 +39,7 @@ Name: "{group}\第三方授權"; Filename: "{app}\第三方授權.txt"
 Filename: "{app}\HaishibaPhotoStudio.exe"; Description: "開啟灰柴照片工作室"; Flags: postinstall nowait skipifsilent
 
 [UninstallRun]
-Filename: "{app}\HaishibaPhotoStudio.exe"; Parameters: "--stop"; Flags: runhidden waituntilterminated
+Filename: "{app}\HaishibaPhotoStudio.exe"; Parameters: "--stop"; Flags: runhidden waituntilterminated; RunOnceId: "StopStudio"
 
 [Code]
 function HasVisualCppRuntime: Boolean;
