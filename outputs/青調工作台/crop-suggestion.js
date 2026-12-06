@@ -2,9 +2,10 @@
 
 function analyzeCropPixels(pixels, width, height, frame, subject) {
   const stride = width + 1;
-  const planes = Array.from({ length: 4 }, () => new Float64Array(stride * (height + 1)));
+  const planes = Array.from({ length: 5 }, () => new Float64Array(stride * (height + 1)));
   const luma = (i) => .213 * pixels[i] + .715 * pixels[i + 1] + .072 * pixels[i + 2];
   const offset = (x, y) => 4 * (x + y * width);
+  const radius = Math.ceil(Math.min(width, height) * .12);
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const i = offset(x, y);
@@ -16,7 +17,12 @@ function analyzeCropPixels(pixels, width, height, frame, subject) {
       const subjectWeight = subject?.(x, y) ?? 0;
       const weight = detail + 1.3 * subjectWeight;
       const index = (y + 1) * stride + x + 1;
-      const values = [weight, weight * (x + .5), weight * (y + .5), subjectWeight];
+      // Continuity and depth: retain surrounding detail near the subject in several directions.
+      const nearby = frame.guided && subject ? Math.max(
+        subject(Math.max(0, x - radius), y), subject(Math.min(width - 1, x + radius), y),
+        subject(x, Math.max(0, y - radius)), subject(x, Math.min(height - 1, y + radius)),
+      ) : 0;
+      const values = [weight, weight * (x + .5), weight * (y + .5), subjectWeight, detail * nearby * (1 - subjectWeight)];
       for (const [channel, plane] of planes.entries()) {
         plane[index] = values[channel] + plane[index - 1] + plane[index - stride] - plane[index - stride - 1];
       }
@@ -26,18 +32,19 @@ function analyzeCropPixels(pixels, width, height, frame, subject) {
   function measure([left, top, right, bottom]) {
     const x0 = Math.round(left * width), x1 = Math.round(right * width);
     const y0 = Math.round(top * height), y1 = Math.round(bottom * height);
+    if (x1 <= x0 || y1 <= y0) return null;
     const area = (x1 - x0) * (y1 - y0);
     if (!area) return null;
-    const [weight, xWeight, yWeight, subject] = planes.map((plane) =>
+    const [weight, xWeight, yWeight, subject, context] = planes.map((plane) =>
       plane[y1 * stride + x1] - plane[y1 * stride + x0] - plane[y0 * stride + x1] + plane[y0 * stride + x0]);
     const x = (xWeight / weight - x0) / (x1 - x0);
     const y = (yWeight / weight - y0) / (y1 - y0);
-    return { area, weight, subject, third: Math.min(Math.abs(y - 1/3), Math.abs(y - .5), Math.abs(y - 2/3)) +
+    return { area, weight, subject, context, third: Math.min(Math.abs(y - 1/3), Math.abs(y - .5), Math.abs(y - 2/3)) +
       Math.min(Math.abs(x - 1/3), Math.abs(x - .5), Math.abs(x - 2/3)) };
   }
 
   const base = measure(frame.crop);
-  if (!base) return null;
+  if (!base || (frame.guided && base.subject < base.area * .006)) return null;
   const [left, top, right, bottom] = frame.crop;
   const maxWidth = Math.min(right - left, (bottom - top) * frame.ratio);
   const maxHeight = maxWidth / frame.ratio;
@@ -56,10 +63,15 @@ function analyzeCropPixels(pixels, width, height, frame, subject) {
         const area = candidate.area / base.area;
         const kept = candidate.weight / base.weight;
         if (area < .73 || kept < .84 || (base.subject > 6 && candidate.subject < base.subject * .985)) continue;
-        const score = kept - area + .09 * (base.third - candidate.third) - .21 * (1 - area);
+        const contextLoss = base.context > 1 ? 1 - candidate.context / base.context : 0;
+        if (frame.guided && contextLoss > .12) continue;
+        // Prefer cuts through quiet space, away from subject edges and strong detail.
+        const border = frame.guided && measure([crop[0] + 1 / width, crop[1] + 1 / height, crop[2] - 1 / width, crop[3] - 1 / height]);
+        const edgePenalty = frame.guided && border ? .03 * (candidate.weight - border.weight) / candidate.weight : 0;
+        const score = kept - area + .09 * (base.third - candidate.third) - .21 * (1 - area) - .26 * contextLoss - edgePenalty;
         if (score > best) {
           best = score;
-          chosen = crop;
+          chosen = frame.guided ? { crop, area, contextKept: base.context > 1 ? 1 - contextLoss : null } : crop;
         }
       }
     }
@@ -67,9 +79,9 @@ function analyzeCropPixels(pixels, width, height, frame, subject) {
   return chosen;
 }
 
-async function suggestCrop(source, rotation, crop, format, selection) {
+async function suggestCrop(source, rotation, crop, format, selection, options = {}) {
   const size = outputSize(source, rotation, FULL_CROP);
-  const preview = await photoGradePreview(source);
+  const preview = options.preview ?? await photoGradePreview(source);
   const bitmap = await createImageBitmap(preview);
   const canvas = document.createElement("canvas");
   const scale = 100 / Math.max(size.width, size.height);
@@ -93,5 +105,5 @@ async function suggestCrop(source, rotation, crop, format, selection) {
     x: (x + .5) / width, y: (y + .5) / height,
   }, (4 - rotation) % 4)) : null;
   const protectedRegion = selection?.region && rotatedCrop(selection.region, rotation);
-  return analyzeCropPixels(pixels, width, height, { crop, ratio, protectedRegion }, subject);
+  return analyzeCropPixels(pixels, width, height, { crop, ratio, protectedRegion, guided: options.guided }, subject);
 }

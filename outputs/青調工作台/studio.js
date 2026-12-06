@@ -42,6 +42,7 @@ const state = {
   pointer: null, sequence: 0, animation: 0, loadNumber: 0, busy: false,
   file: null, component: 0, global: freshDevelop(), panel: "masks", curveChannel: 0, hslBand: 0,
   aiStyle: null, aiDevelop: null, aiStyleEnabled: false,
+  aiPending: null, workflowPreview: null,
   selectionFlow: null,
   rotation: 0, crop: [...FULL_CROP], cropDraft: [...FULL_CROP], cropPreview: false, cropMove: false,
 };
@@ -70,10 +71,16 @@ function makeMask(name) {
 function snapshot() {
   return { ...structuredClone({ masks: state.masks, id: state.active, component: state.component,
     global: state.global, aiDevelop: state.aiDevelop, aiStyleEnabled: state.aiStyleEnabled,
-    crop: state.crop, rotation: state.rotation, selectionFlow: state.selectionFlow }), aiStyle: state.aiStyle };
+    crop: state.crop, rotation: state.rotation, selectionFlow: state.selectionFlow }),
+    aiStyle: state.aiStyle, aiPending: state.aiPending };
 }
 
 function remember() {
+  if (state.workflowPreview) {
+    state.workflowPreview = null;
+    fit();
+    syncGradeControls();
+  }
   state.past.push(snapshot());
   if (state.past.length > 32) state.past.shift();
   state.future.length = 0;
@@ -94,6 +101,8 @@ function restore(from, to, note) {
   state.component = saved.component;
   state.global = saved.global;
   state.aiStyle = saved.aiStyle ?? state.aiStyle;
+  state.aiPending = saved.aiPending ?? null;
+  state.workflowPreview = null;
   state.aiDevelop = saved.aiDevelop;
   state.aiStyleEnabled = saved.aiStyleEnabled && Boolean(state.aiStyle && state.aiDevelop);
   state.rotation = saved.rotation;
@@ -388,11 +397,12 @@ function requestDraw() {
   if (!state.source || state.animation) return;
   state.animation = requestAnimationFrame(() => {
     state.animation = 0;
-    state.renderer.draw(visibleMasks(), {
+    const analysis = state.workflowPreview;
+    state.renderer.draw(analysis?.masks ?? visibleMasks(), {
       mode: state.view, split: state.split,
       compareId: state.compareMask && state.view === 2 ? state.active : null,
       overlayId: state.overlay && state.panel === "masks" ? state.active : null,
-      rotation: state.rotation, crop: visibleCrop(), global: activeDevelop(),
+      rotation: state.rotation, crop: visibleCrop(), global: analysis?.develop ?? activeDevelop(),
     });
     renderGuide();
   });
@@ -400,7 +410,7 @@ function requestDraw() {
 
 function previewCrop() {
   if (state.panel === "crop") return state.cropPreview ? readCrop(state.cropDraft) : FULL_CROP;
-  return state.crop;
+  return state.workflowPreview?.crop ?? state.crop;
 }
 
 function visibleCrop() {
@@ -557,6 +567,8 @@ async function openPhoto(file, demo = false, project = null) {
     state.aiStyle = null;
     state.aiDevelop = null;
     state.aiStyleEnabled = false;
+    state.aiPending = null;
+    state.workflowPreview = null;
     state.selectionFlow = null;
     resetSelectionWorkflow();
     state.rotation = 0;
@@ -585,7 +597,7 @@ async function openPhoto(file, demo = false, project = null) {
     syncUI();
     fit();
     setStatus(project ? "編輯檔已開啟，調整和遮色片可繼續修改。" :
-      demo ? "青池範例已套用冰面遮色片。" : "從「選圖流程」選定主體，或直接使用編輯工具。");
+      demo ? "青池範例已套用冰面遮色片。" : "按「AI 自動調色」分析主體、構圖與調色建議。");
     return true;
   } catch (error) {
     if (ticket === state.loadNumber) setStatus(`照片無法開啟：${error.message}`);

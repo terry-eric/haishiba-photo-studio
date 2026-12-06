@@ -122,6 +122,9 @@ h2 { font-size: .98rem; letter-spacing: .04em; }
 #status { flex-basis: 100%; overflow-wrap: anywhere; }
 .ai-grade-details { font-size: .83rem; }
 .selection-workflow { display: grid; gap: .55rem; }
+.selection-workflow:not([open]) > :not(summary) { display: none; }
+.selection-workflow summary { cursor: pointer; }
+.selection-workflow > summary, #ai-review-actions { margin-bottom: .45rem; }
 .selection-workflow h2, .selection-workflow p { margin: 0; }
 .selection-workflow label { display: grid; gap: .3rem; font-size: .85rem; }
 .selection-workflow input { width: 100%; min-width: 0; }

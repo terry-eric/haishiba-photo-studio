@@ -7,6 +7,7 @@ import { segmentGrade, segmentPhoto, segmentationStatus } from "./segmentation.m
 import { classifySceneStyle, sceneStyleReady } from "./scene-style.mjs";
 import { handleRaw } from "./raw-decode.mjs";
 import { handlePhotoLibrary } from "./photo-library.mjs";
+import { createLiveControl } from "./control-server.mjs";
 
 const port = Number(process.argv[3] ?? process.env.PHOTO_STUDIO_PORT ?? 4177);
 const host = "127.0.0.1";
@@ -28,6 +29,7 @@ const assets = new Map([
   ["/ai-controls.js", ["ai-controls.js", "text/javascript; charset=utf-8"]],
   ["/raw-photo.js", ["raw-photo.js", "text/javascript; charset=utf-8"]],
   ["/library.js", ["library.js", "text/javascript; charset=utf-8"]],
+  ["/live-control.js", ["live-control.js", "text/javascript; charset=utf-8"]],
   ["/zip.js", ["zip.js", "text/javascript; charset=utf-8"]],
 ]);
 for (const file of ["SKILL.md", "LICENSE", "references/composition-theory.md", "references/color-theory.md",
@@ -45,6 +47,8 @@ function json(response, status, body) {
     "X-Content-Type-Options": "nosniff",
   }).end(JSON.stringify(body));
 }
+
+const liveControl = process.env.PHOTO_STUDIO_CONTROL === "1" ? await createLiveControl(port, json) : null;
 
 async function handleSegmentation(request, response, url) {
   const path = url.pathname;
@@ -101,7 +105,8 @@ async function handleSegmentation(request, response, url) {
       }) : { scene: "unavailable" };
       json(response, 200, { scene, ...await segmentGrade(photo, scene, models.saliency) });
     } else {
-      json(response, 200, kind === "style" ? await classifySceneStyle(photo) : await segmentPhoto(kind, photo, models));
+      json(response, 200, kind === "style" ? await classifySceneStyle(photo) :
+        await segmentPhoto(kind, photo, { ...models, semanticFirst: url.searchParams.get("strategy") === "semantic" }));
     }
   } catch (error) {
     console.error("Segmentation failed:", error.message);
@@ -118,6 +123,11 @@ const server = createServer(async (request, response) => {
   }
   const url = new URL(request.url, `http://${host}:${port}`);
   const path = url.pathname;
+  if (path.startsWith("/control/")) {
+    if (liveControl) await liveControl(request, response, url);
+    else json(response, 404, { error: "即時 CLI 未啟用。" });
+    return;
+  }
   if (path.startsWith("/ai/")) { await handleSegmentation(request, response, url); return; }
   if (path.startsWith("/raw/")) { await handleRaw(request, response, path); return; }
   if (path.startsWith("/library/")) { await handlePhotoLibrary(request, response, url); return; }

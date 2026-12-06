@@ -34,6 +34,7 @@ function syncCropSuggestion() {
 
 function changePanel(panel) {
   if (state.pointer || panel === state.panel) return;
+  state.workflowPreview = null;
   state.cropPreview = false;
   state.cropMove = false;
   clearCropSuggestion();
@@ -287,7 +288,7 @@ function saveGradePrompt(input) {
   try { prompt = compileGradePrompt(input).text; }
   catch (error) { gradePromptStatus.textContent = error.message; return; }
   gradePromptInput.value = savedGradePrompt = prompt;
-  const next = gradePromptNeedsReview(state.aiStyle) ? "。按「更新 AI 建議」可重新分析這張照片" : "";
+  const next = gradePromptNeedsReview(currentPhotoSuggestion()) ? "。按「更新 AI 建議」可重新分析這張照片" : "";
   try {
     localStorage.setItem(GRADE_PROMPT_KEY, prompt);
     gradePromptStatus.textContent = `已儲存為預設${next}。`;
@@ -295,6 +296,7 @@ function saveGradePrompt(input) {
     gradePromptStatus.textContent = `已套用至這個分頁的後續分析${next}。瀏覽器無法長期儲存。`;
   }
   syncGradeControls();
+  if (typeof syncBatchControls === "function") syncBatchControls();
 }
 
 gradePromptInput.oninput = () => { gradePromptStatus.hidden = true; };
@@ -307,21 +309,43 @@ window.addEventListener("storage", (event) => {
     if (gradePromptInput.value === savedGradePrompt) gradePromptInput.value = prompt;
     savedGradePrompt = prompt;
     syncGradeControls();
+    if (typeof syncBatchControls === "function") syncBatchControls();
   } catch { /* Keep the last valid default for this tab. */ }
 });
+
+function currentPhotoSuggestion() {
+  return state.aiPending ?? state.aiStyle;
+}
 
 function syncGradeControls() {
   const available = location.protocol !== "file:";
   const waiting = gradeRequest?.source === state.source;
-  const suggestion = state.aiStyle;
+  const suggestion = currentPhotoSuggestion();
+  const canApply = Boolean(suggestion && !state.busy && !waiting);
+  const composed = suggestion?.composition;
+  const crop = typeof suggestedPhotoCrop === "function" ? suggestedPhotoCrop(suggestion) : null;
   $("ai-grade-details").hidden = !available;
-  $("ai-grade-analyze").hidden = !available || !state.source || (Boolean(suggestion) && !gradePromptNeedsReview(suggestion));
+  $("ai-grade-analyze").hidden = !available || !state.source;
   $("ai-grade-analyze").disabled = state.busy || waiting;
   $("ai-grade-analyze").textContent = waiting ? "正在分析照片…" : suggestion ? "更新 AI 建議" : "AI 自動調色";
+  $("ai-grade-progress").hidden = !waiting;
+  $("ai-grade-progress").textContent = waiting ? gradeRequest.phase : "";
+  $("ai-review-actions").hidden = !composed;
+  $("ai-compose-summary").hidden = !composed;
+  $("ai-compose-summary").textContent = composed ? `構圖建議 · ${composed.note}` : "";
+  $("ai-compose-preview").hidden = !crop;
+  $("ai-compose-preview").disabled = !canApply;
+  $("ai-result-preview").hidden = !composed;
+  $("ai-result-preview").disabled = !canApply;
+  $("ai-result-preview").textContent = state.workflowPreview ? "結束建議預覽" : "分割預覽建議";
+  $("ai-result-preview").setAttribute("aria-pressed", Boolean(state.workflowPreview));
+  $("ai-apply-all").hidden = !crop;
+  $("ai-apply-all").disabled = !canApply;
   $("ai-grade-apply").hidden = !suggestion;
-  $("ai-grade-apply").disabled = state.busy || waiting;
-  $("ai-grade-apply").textContent = state.aiStyleEnabled ? "關閉 AI 調色" : "啟用 AI 調色";
-  $("ai-grade-apply").setAttribute("aria-pressed", state.aiStyleEnabled);
+  $("ai-grade-apply").disabled = !canApply;
+  const enabled = state.aiStyleEnabled && !state.aiPending;
+  $("ai-grade-apply").textContent = enabled ? "關閉 AI 調色" : crop ? "只套用 AI 調色" : "啟用 AI 調色";
+  $("ai-grade-apply").setAttribute("aria-pressed", enabled);
   const summary = $("ai-grade-summary");
   summary.hidden = !suggestion;
   const subject = suggestion?.subjectName ? ` · 主體：${suggestion.subjectName}` : "";
@@ -341,40 +365,30 @@ function syncGradeControls() {
 }
 
 async function reviewPhotoGrade(source, subject = null) {
-  if (!source || state.busy || state.pointer || workflowGradeMatches(state.aiStyle, subject) ||
-    gradeRequest?.source === source) return;
-  const request = { source, prompt: savedGradePrompt };
+  if (!source || state.busy || state.pointer || gradeRequest?.source === source) return;
+  gradeRequest?.controller.abort();
+  const request = { source, controller: new AbortController(), phase: "正在準備照片…" };
+  const rotation = state.rotation;
+  const crop = [...state.crop];
   gradeRequest = request;
-  setStatus("正在辨識場景、主體與可個別調整的區域…");
   syncGradeControls();
   syncSelectionWorkflow();
   try {
-    const suggestion = await suggestPhotoGrade(source, request.prompt, subject);
+    const suggestion = await analyzePhotoWorkflow(source, { subject, rotation, crop,
+      format: state.panel === "crop" ? $("crop-ratio").value : "free",
+      signal: request.controller.signal, onPhase: (phase) => {
+        if (state.source !== source || gradeRequest !== request) return;
+        request.phase = phase;
+        syncGradeControls();
+      },
+    });
     if (state.source !== source || gradeRequest !== request) return;
-    if (state.busy || state.pointer || (subject && !selectionAppearsInFrame(selectionSubject())) ||
+    if (state.busy || state.pointer || rotation !== state.rotation || !samePhotoFrame(crop, state.crop) ||
       (subject && selectionSubject()?.key !== subject.key)) {
-      setStatus("目前正在操作照片，請再按一次分析。");
+      setStatus("照片的構圖或主體已變更，請重新分析。");
       return;
     }
-    const result = suggestion.regions.length ? `已規劃 ${suggestion.regions.length} 張遮色片。` : "已完成照片分析。";
-    const status = `${result}按「啟用 AI 調色」查看效果。`;
-    if (!state.aiStyle) {
-      state.aiStyle = suggestion;
-      setStatus(status);
-    } else {
-      editImage(() => {
-        state.aiStyle = suggestion;
-        state.aiStyleEnabled = false;
-        state.aiDevelop = null;
-        state.masks = state.masks.filter((mask) => !mask.aiGrade);
-        if (!activeMask()) {
-          state.active = state.masks.at(-1)?.id ?? null;
-          state.component = 0;
-        }
-        selectPhotoComparison();
-        state.overlay = $("overlay").checked = false;
-      }, status);
-    }
+    showPhotoSuggestion(suggestion);
   } catch (error) {
     if (state.source === source && gradeRequest === request) setStatus(`AI 調色建議無法完成：${error.message}`);
   } finally {
@@ -384,23 +398,74 @@ async function reviewPhotoGrade(source, subject = null) {
   }
 }
 
+function showPhotoSuggestion(suggestion) {
+  state.aiPending = suggestion;
+  state.workflowPreview = null;
+  syncUI();
+  fit();
+  $("ai-grade-plan").open = Boolean(suggestion.regions.length);
+  setStatus("主體、構圖與調色建議已完成。可先預覽，再手動套用。");
+}
+
 $("ai-grade-analyze").onclick = () => {
   const subject = selectionSubject();
   return reviewPhotoGrade(state.source, selectionAppearsInFrame(subject) ? subject : null);
 };
 
-$("ai-grade-apply").onclick = () => {
-  if (!state.source || !state.aiStyle || state.busy || state.pointer) return;
-  const enable = !state.aiStyleEnabled;
-  const { regions = [], develop, preserveGlobal, styleName } = state.aiStyle;
-  const availableSlots = MAX_MASKS - state.masks.length;
-  const limited = enable && !state.aiDevelop && regions.length > availableSlots;
-  const maskStatus = limited ? `遮色片已達上限，新增 ${availableSlots} 張。` :
-    regions.length ? "可逐張檢視及微調遮色片。" : "已套用全圖建議。";
+$("ai-compose-preview").onclick = () => {
+  const crop = suggestedPhotoCrop(currentPhotoSuggestion());
+  if (!crop || state.pointer || state.busy) return;
+  state.workflowPreview = null;
+  changePanel("crop");
+  state.cropDraft = [...crop];
+  state.cropPreview = false;
+  state.cropMove = false;
+  refreshCropSize();
+  setCropNote("已標出 AI 建議範圍，可移動框線或預覽裁後。");
+  fit();
+};
+
+$("ai-result-preview").onclick = () => {
+  const suggestion = currentPhotoSuggestion();
+  if (!suggestion || state.pointer || state.busy) return;
+  const show = !state.workflowPreview;
+  changePanel("global");
+  const manualMasks = state.masks.filter((mask) => !mask.aiGrade);
+  state.workflowPreview = show ? {
+    crop: suggestedPhotoCrop(suggestion) ?? state.crop,
+    develop: suggestion.preserveGlobal ? state.global : suggestion.develop,
+    masks: [...manualMasks, ...suggestion.regions.slice(0, MAX_MASKS - manualMasks.length)
+      .map((region, index) => gradeMask(region, -1 - index))],
+  } : null;
+  selectPhotoComparison(true);
+  state.overlay = $("overlay").checked = false;
+  syncUI();
+  fit();
+  setStatus(show ? "分割預覽建議 · 左側原圖，右側為建議效果。" : "已回到目前編輯結果。");
+};
+
+function applyPhotoSuggestion(withCrop = false) {
+  const suggestion = currentPhotoSuggestion();
+  if (!state.source || !suggestion || state.busy || state.pointer || gradeRequest?.source === state.source) return;
+  const isNew = Boolean(state.aiPending);
+  const crop = withCrop ? suggestedPhotoCrop(suggestion) : null;
+  if (withCrop && !crop) return;
+  const enable = isNew || withCrop || !state.aiStyleEnabled;
+  const { regions = [], develop, preserveGlobal, styleName } = suggestion;
   editImage(() => {
+    if (isNew) {
+      state.aiStyle = suggestion;
+      state.aiPending = null;
+      state.aiDevelop = null;
+      state.masks = state.masks.filter((mask) => !mask.aiGrade);
+    }
+    if (crop) {
+      state.crop = [...crop];
+      state.cropDraft = [...crop];
+    }
     if (enable && !state.aiDevelop) {
       state.aiDevelop = structuredClone(preserveGlobal ? state.global : develop);
-      state.masks.push(...regions.slice(0, availableSlots).map((region) => gradeMask(region, ++state.sequence)));
+      state.masks.push(...regions.slice(0, MAX_MASKS - state.masks.length).map((region) => gradeMask(region, ++state.sequence)));
     }
     state.aiStyleEnabled = enable;
     const target = enable ? state.masks.find((mask) => mask.aiGrade) : visibleMasks().at(-1);
@@ -413,9 +478,11 @@ $("ai-grade-apply").onclick = () => {
     state.overlay = $("overlay").checked = false;
     $("controls-panel").scrollTop = 0;
     fit();
-  }, enable ? `已啟用「${styleName}」。${maskStatus}` :
-    "已關閉 AI 調色，回到原本的調色。");
-};
+  }, enable ? `已${crop ? "套用建議裁切並" : ""}啟用「${styleName}」。` : "已關閉 AI 調色，回到原本的調色。");
+}
+
+$("ai-grade-apply").onclick = () => applyPhotoSuggestion();
+$("ai-apply-all").onclick = () => applyPhotoSuggestion(true);
 
 const PRESET_KEY = "qingtone.global-presets.v1";
 for (const [key, preset] of Object.entries(DEVELOP_PRESETS)) {
@@ -624,14 +691,11 @@ for (const control of document.querySelectorAll("[data-panel]")) {
   control.onclick = () => changePanel(control.dataset.panel);
 }
 
-function restoreProjectEdits(project) {
-  state.masks = Array.isArray(project.masks) ? project.masks.slice(0, MAX_MASKS).map((mask, i) => readMask(mask, i + 1)) : [];
-  state.sequence = state.masks.length;
-  state.global = readDevelop(project.global);
-  const style = project.aiStyle;
+function readPhotoSuggestion(style) {
   if (typeof style?.sceneName === "string" &&
     typeof style.styleName === "string" && style.develop?.values) {
-    state.aiStyle = {
+    const frame = style.composition;
+    return {
       sceneName: style.sceneName.slice(0, 80), styleName: style.styleName.slice(0, 80),
       develop: readDevelop(style.develop),
       prompt: typeof style.prompt === "string" ? style.prompt.slice(0, GRADE_PROMPT_MAX_LENGTH) : DEFAULT_GRADE_PROMPT,
@@ -639,7 +703,21 @@ function restoreProjectEdits(project) {
       subjectName: typeof style.subjectName === "string" ? style.subjectName.slice(0, 80) : null,
       regions: readGradeRegions(style.regions),
       preserveGlobal: style.preserveGlobal === true,
+      composition: frame && typeof frame.note === "string" && Number.isInteger(frame.rotation) &&
+        frame.rotation >= 0 && frame.rotation <= 3 && Array.isArray(frame.base) && Array.isArray(frame.crop) ?
+        { note: frame.note.slice(0, 260), rotation: frame.rotation, base: readCrop(frame.base), crop: readCrop(frame.crop) } : null,
     };
+  }
+  return null;
+}
+
+function restoreProjectEdits(project) {
+  state.masks = Array.isArray(project.masks) ? project.masks.slice(0, MAX_MASKS).map((mask, i) => readMask(mask, i + 1)) : [];
+  state.sequence = state.masks.length;
+  state.global = readDevelop(project.global);
+  state.aiStyle = readPhotoSuggestion(project.aiStyle);
+  state.aiPending = readPhotoSuggestion(project.aiPending);
+  if (state.aiStyle) {
     state.aiDevelop = project.aiDevelop ? readDevelop(project.aiDevelop) : null;
     state.aiStyleEnabled = project.aiStyleEnabled === true && Boolean(state.aiDevelop);
   }

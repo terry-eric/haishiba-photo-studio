@@ -1,4 +1,5 @@
 import { access } from "node:fs/promises";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
@@ -23,6 +24,7 @@ const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 const modelFile = { sky: join(runtime, "sky.onnx"), subject: join(runtime, "subject.onnx") };
 const models = new Map();
+let recentPhoto = null;
 const clamp = (value, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, value));
 
 export async function segmentationStatus() {
@@ -119,6 +121,28 @@ async function infer(kind, tensor) {
   const model = await loadModel(kind);
   const outputs = await model.run({ [model.inputNames[0]]: tensor });
   return outputs[model.outputNames.at(-1)];
+}
+
+// Subject and grade requests use the same preview. Keep only the last decoded image and its model output.
+async function photoAnalysis(bytes) {
+  const key = createHash("sha256").update(bytes).digest("hex");
+  if (recentPhoto?.key !== key) {
+    const entry = { key, inputs: photoInputs(bytes), predictions: new Map() };
+    recentPhoto = entry;
+    entry.inputs.catch(() => { if (recentPhoto === entry) recentPhoto = null; });
+  }
+  const { inputs, predictions } = recentPhoto;
+  const { tensor, guidePixels } = await inputs;
+  return { guidePixels, predict(kind) {
+    if (!predictions.has(kind)) {
+      const prediction = infer(kind, tensor).catch((error) => {
+        predictions.delete(kind);
+        throw error;
+      });
+      predictions.set(kind, prediction);
+    }
+    return predictions.get(kind);
+  } };
 }
 
 function resample(values, sourceWidth, sourceHeight, width, height) {
@@ -224,21 +248,25 @@ function encodeRegion(mask, guide, scene, coverage = rasterCoverage(mask)) {
   return { width, height, data: Buffer.from(mask).toString("base64"), coverage, scene };
 }
 
-export async function segmentPhoto(kind, bytes, { sky, saliency }) {
-  const { tensor, guidePixels } = await photoInputs(bytes);
-  if (kind === "subject" && !saliency) {
-    const logits = await infer("sky", tensor);
+export async function segmentPhoto(kind, bytes, { sky, saliency, semanticFirst = false }) {
+  const { predict, guidePixels } = await photoAnalysis(bytes);
+  if (kind === "subject" && sky && (semanticFirst || !saliency)) {
+    const logits = await predict("sky");
     const group = sceneSubject(logits);
-    if (!group) return encodeRegion(new Uint8Array(guidePixels.info.width * guidePixels.info.height), guidePixels, null);
-    return encodeRegion(rasterize(modelProbability(logits, group.classes), guidePixels, kind), guidePixels, group.name);
+    if (group) {
+      const mask = rasterize(modelProbability(logits, group.classes), guidePixels, kind);
+      const coverage = rasterCoverage(mask);
+      if (coverage >= .002 && coverage <= .985) return encodeRegion(mask, guidePixels, group.name, coverage);
+    }
+    if (!saliency) return encodeRegion(new Uint8Array(guidePixels.info.width * guidePixels.info.height), guidePixels, null);
   }
-  let estimated = modelProbability(await infer(kind, tensor), kind === "sky" ? [SKY_CLASS] : null);
+  let estimated = modelProbability(await predict(kind), kind === "sky" ? [SKY_CLASS] : null);
   let scene = null;
   if (kind === "subject") {
     const detected = estimated.probability.reduce((count, value) => count + Number(value > 0.5), 0);
     const ratio = detected / estimated.probability.length;
     if (sky && (ratio < 0.002 || ratio > 0.985)) {
-      const logits = await infer("sky", tensor);
+      const logits = await predict("sky");
       const group = sceneSubject(logits);
       if (group) {
         scene = group.name;
@@ -283,8 +311,8 @@ function subjectEdit(subject, light) {
 }
 
 export async function segmentGrade(bytes, scene, canSegmentSubject) {
-  const { tensor, guidePixels: guide } = await photoInputs(bytes);
-  const logits = await infer("sky", tensor);
+  const { predict, guidePixels: guide } = await photoAnalysis(bytes);
+  const logits = await predict("sky");
   const semanticMask = (labels, kind = "subject") => rasterize(modelProbability(logits, labels), guide, kind);
   const sky = semanticMask([SKY_CLASS], "sky");
   const preferred = { water: "water", portrait: "person", garden: "trees" }[scene];
@@ -293,7 +321,7 @@ export async function segmentGrade(bytes, scene, canSegmentSubject) {
   let subjectKind = group?.name;
   if (subject && rasterCoverage(subject) < 0.006) subject = null;
   if (!subject && canSegmentSubject) {
-    const candidate = rasterize(modelProbability(await infer("subject", tensor)), guide, "subject");
+    const candidate = rasterize(modelProbability(await predict("subject")), guide, "subject");
     const coverage = rasterCoverage(candidate);
     if (coverage >= 0.012 && coverage <= 0.65) { subject = candidate; subjectKind = "subject"; }
   }

@@ -349,7 +349,7 @@ function alignGradeToSelection(regions, subject) {
   const useDetectedEdges = Boolean(subject.region && sameSubject);
   const mask = useDetectedEdges ? selection.map((value, index) => Math.min(value, analysis[index])) : selection;
   const primary = {
-    role: "subject", name: subject.name,
+    role: "subject", name: sameSubject && subject.name === "AI 辨識主體" ? detected.name : subject.name,
     reason: sameSubject ? detected.reason : "依已確認的主體範圍微調明暗，保留亮部。",
     adjustments: sameSubject ? detected.adjustments : { exposure: .1, highlights: -6 },
     raster: { width, height, scene: subject.raster?.scene ?? (sameSubject ? detected.raster.scene : null),
@@ -368,21 +368,22 @@ function alignGradeToSelection(regions, subject) {
   return [primary, ...secondary];
 }
 
-async function suggestPhotoGrade(source, promptText = savedGradePrompt, subject = null) {
+async function suggestPhotoGrade(source, promptText = savedGradePrompt, subject = null, options = {}) {
   const prompt = compileGradePrompt(promptText);
-  const preview = await photoGradePreview(source);
+  const preview = options.preview ?? await photoGradePreview(source);
+  const timeout = (ms) => options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
   const url = new URL("./ai/grade", location.href);
   if (source.cameraPreview) {
     // Camera rendering is useful for classifying a RAW scene, while masks need decoded pixel coordinates.
     try {
-      const style = await fetch("./ai/style", { method: "POST", body: source.cameraPreview, signal: AbortSignal.timeout(18_000) });
+      const style = await fetch("./ai/style", { method: "POST", body: source.cameraPreview, signal: timeout(18_000) });
       if (style.ok) {
         const { scene } = await style.json();
         if (Object.hasOwn(sceneStyles, scene)) url.searchParams.set("scene", scene);
       }
     } catch { /* Fall back to scene classification from the decoded preview. */ }
   }
-  const response = await fetch(url, { method: "POST", body: preview, signal: AbortSignal.timeout(60_000) });
+  const response = await fetch(url, { method: "POST", body: preview, signal: timeout(60_000) });
   const analysis = await response.json();
   if (!response.ok) throw new Error(analysis.error || "本機照片分析失敗。");
   const style = styleForScene(analysis.scene, source.raw ? estimateRawTone(source) : null, prompt.style);
@@ -394,7 +395,8 @@ async function suggestPhotoGrade(source, promptText = savedGradePrompt, subject 
     if (prompt.style === undefined && style.develop.values.saturation > 0) style.develop.values.saturation = 0;
     if (!mountain) regions.push(...await separateGradeColors(preview, originalRegions, prompt));
   }
-  return { ...style, prompt: prompt.text, subjectName: subject?.name ?? analysis.subjectName,
+  const subjectName = originalRegions.find(({ role }) => role === "subject")?.name ?? subject?.name ?? analysis.subjectName;
+  return { ...style, prompt: prompt.text, subjectName,
     selectionKey: subject?.key ?? null, regions };
 }
 

@@ -6,6 +6,7 @@ const photoSuffix = /\.(avif|jpe?g|png|webp)$/i;
 const album = {
   title: "", items: [], page: 0, selected: new Set(), known: null,
   objectUrls: [], matches: [], pageItems: [], loading: false, batch: null, archive: null,
+  plans: new Map(),
 };
 
 function setLibraryStatus(text) {
@@ -16,11 +17,13 @@ function syncBatchControls() {
   const busy = Boolean(album.batch);
   const count = album.selected.size;
   const mode = $("library-preset").value;
+  const smart = mode === "smart-raw";
   $("library-selected").textContent = `已選 ${count} 張`;
   $("library-clear").disabled = busy || !count;
   $("library-preview").disabled = busy || album.loading || !count;
-  $("library-preview").textContent = mode === "smart-raw" ? "辨識風格建議" : "預覽預設";
-  $("library-export").disabled = busy || album.loading || !count;
+  $("library-preview").textContent = smart ? "分析 AI 建議" : "預覽預設";
+  $("library-export").disabled = busy || album.loading || !count || (smart && !reviewedBatchReady());
+  $("library-export").textContent = smart ? "套用 AI 建議並匯出" : "批次匯出";
   $("library-browse").disabled = busy || album.loading;
   $("library-known").disabled = busy || album.loading;
   $("library-check-page").disabled = busy || !album.pageItems.length;
@@ -33,6 +36,7 @@ function syncBatchControls() {
   $("library-download-partial").hidden = !album.archive;
   $("library-download-partial").textContent = album.archive?.partial ? "下載已完成" : "下載 ZIP";
   for (const control of $("library-grid").querySelectorAll("button,input")) control.disabled = busy || album.loading;
+  syncLibraryPlans();
 }
 
 function resetThumbs() {
@@ -115,6 +119,7 @@ function setAlbum(title, items) {
   album.selected.clear();
   album.page = 0;
   album.archive = null;
+  album.plans.clear();
   $("library-progress").hidden = true;
   $("library-search").value = "";
   $("library-filter").value = album.items.some((photo) => photo.raw) ? "raw" : "all";
@@ -186,9 +191,9 @@ async function openLibraryPhoto(photo, preset = null) {
     const file = await libraryPhotoFile(photo);
     const opened = await openPhoto(file);
     if (!opened) throw new Error($("status").textContent);
-    if (preset?.mode === "smart-raw") {
+    if (preset?.suggestion) {
       libraryDialog.close();
-      await reviewPhotoGrade(state.source);
+      showPhotoSuggestion(preset.suggestion);
     } else if (preset) {
       editImage(() => { state.global = preset.develop; }, `已預覽「${preset.name}」預設。`);
     }
@@ -204,6 +209,79 @@ async function openLibraryPhoto(photo, preset = null) {
 
 function safeArchiveName(value) {
   return value.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "-").replace(/[. ]+$/g, "").slice(0, 90) || "照片";
+}
+
+function albumPlan(photo) {
+  const result = album.plans.get(photo.id);
+  return result?.prompt === savedGradePrompt ? result : null;
+}
+
+function reviewedBatchReady() {
+  const plans = selectedPhotos().map(albumPlan);
+  return plans.every(Boolean) && plans.some((plan) => plan.suggestion);
+}
+
+function syncLibraryPlans() {
+  const details = $("library-plans");
+  const results = $("library-preset").value === "smart-raw" ?
+    selectedPhotos().map((photo) => ({ photo, plan: albumPlan(photo) })).filter(({ plan }) => plan) : [];
+  details.hidden = !results.length;
+  $("library-plan-summary").textContent = `查看 AI 建議 · ${results.filter(({ plan }) => plan.suggestion).length}/${album.selected.size} 張`;
+  $("library-plan-list").replaceChildren(...results.map(({ photo, plan }) => {
+    const item = document.createElement("li");
+    if (plan.error) {
+      item.textContent = `${photo.relativePath} · ${plan.error}`;
+    } else {
+      const suggestion = plan.suggestion;
+      item.append(`${photo.relativePath} · ${suggestion.subjectName} · ${suggestion.styleName} `);
+      const open = button("查看建議", () => openLibraryPhoto(photo, { suggestion }), `查看 ${photo.relativePath} 的 AI 建議`);
+      open.disabled = Boolean(album.batch) || album.loading;
+      item.append(open);
+    }
+    return item;
+  }));
+}
+
+async function analyzeLibraryPlans() {
+  if (album.batch || album.loading || !album.selected.size) return;
+  const photos = selectedPhotos();
+  const prompt = savedGradePrompt;
+  const batch = { stop: false };
+  const progress = $("library-progress");
+  album.batch = batch;
+  progress.value = 0;
+  progress.max = photos.length;
+  progress.hidden = false;
+  $("library-errors").hidden = true;
+  syncBatchControls();
+  try {
+    for (const [index, photo] of photos.entries()) {
+      if (batch.stop) break;
+      const label = `${index + 1}/${photos.length} · ${photo.name}`;
+      let source;
+      try {
+        if (albumPlan(photo)?.suggestion) continue;
+        setLibraryStatus(`${label} · 正在讀取照片…`);
+        source = await decodePhotoSource(await libraryPhotoFile(photo));
+        const suggestion = await analyzePhotoWorkflow(source, { prompt,
+          onPhase: (phase) => setLibraryStatus(`${label} · ${phase}`),
+        });
+        album.plans.set(photo.id, { prompt, suggestion });
+      } catch (error) {
+        album.plans.set(photo.id, { prompt, error: error.message });
+      } finally {
+        source?.close?.();
+        progress.value = index + 1;
+      }
+    }
+    const done = photos.filter((photo) => albumPlan(photo)?.suggestion).length;
+    const status = `已完成 ${done}/${photos.length} 張的建議。`;
+    setLibraryStatus(reviewedBatchReady() ? `${status} 查看結果後可手動套用及匯出。` : status);
+  } finally {
+    album.batch = null;
+    syncBatchControls();
+    $("library-plans").open = true;
+  }
 }
 
 function uniqueOutput(photo, ext, used) {
@@ -239,7 +317,9 @@ async function runLibraryBatch() {
   if (album.batch || album.loading || !album.selected.size) return;
   const files = selectedPhotos();
   const preset = selectedPreset();
-  const prompt = savedGradePrompt;
+  const smart = preset.mode === "smart-raw";
+  if (smart && !reviewedBatchReady()) return;
+  const reviewed = smart ? new Map(files.map((photo) => [photo.id, albumPlan(photo)])) : null;
   const format = $("library-format").value;
   const ext = format === "png" ? "png" : "jpg";
   const batch = { stop: false };
@@ -264,10 +344,12 @@ async function runLibraryBatch() {
       setLibraryStatus(`正在套用「${preset.name}」 · ${index + 1}/${files.length} · ${photo.name}`);
       let source;
       try {
+        const plan = reviewed?.get(photo.id);
+        if (plan?.error) throw new Error(plan.error);
         source = await decodePhotoSource(await libraryPhotoFile(photo));
-        const applied = preset.mode === "smart-raw" ? await suggestPhotoGrade(source, prompt) : { develop: preset.develop, regions: [] };
+        const applied = plan?.suggestion ?? { develop: preset.develop, regions: [] };
         const masks = applied.regions.map((region, index) => gradeMask(region, index + 1));
-        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format });
+        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format, crop: applied.composition?.crop });
         exports.push({ filename: uniqueOutput(photo, ext, names), blob });
         if (applied.styleName) styles.push({ photo, sceneName: applied.sceneName, styleName: applied.styleName });
       } catch (error) {
@@ -354,6 +436,7 @@ $("library-check-results").onclick = () => {
 };
 $("library-clear").onclick = () => { album.selected.clear(); renderLibrary(); };
 $("library-preview").onclick = () => {
+  if ($("library-preset").value === "smart-raw") return analyzeLibraryPlans();
   const photo = selectedPhotos()[0];
   if (photo) openLibraryPhoto(photo, selectedPreset());
 };

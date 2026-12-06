@@ -17,6 +17,7 @@
   <script src="./selection-workflow.js" defer></script>
   <script src="./zip.js" defer></script>
   <script src="./library.js?v=smart-mixed" defer></script>
+  <script src="./live-control.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -25,6 +26,7 @@
       <h1>灰柴照片工作室</h1>
     </div>
     <div class="file-actions">
+      <button type="button" id="live-connect" aria-pressed="false" hidden>連接 CLI</button>
       <button type="button" id="open-library">照片庫</button>
       <button type="button" id="open">開啟照片</button>
       <input type="file" id="file" accept="image/jpeg,image/png,image/webp,image/avif,.3fr,.arw,.cr2,.cr3,.crw,.dng,.erf,.iiq,.kdc,.mef,.mos,.mrw,.nef,.nrw,.orf,.pef,.raf,.raw,.rw2,.rwl,.sr2,.srf,.srw,.x3f" hidden>
@@ -98,8 +100,8 @@
           <button type="button" id="redo" disabled>重做</button>
         </div>
       </div>
-      <section class="panel selection-workflow" id="selection-workflow" aria-labelledby="selection-heading" hidden>
-        <h2 id="selection-heading">選圖流程</h2>
+      <details class="panel selection-workflow" id="selection-workflow" hidden>
+        <summary>手動選主體與構圖 Skill</summary>
         <ol class="selection-steps">
           <li><button type="button" data-selection-step="1">主體</button></li>
           <li><button type="button" data-selection-step="2">構圖與延伸</button></li>
@@ -138,11 +140,18 @@
             <a href="./third_party/photo-composition-critic/LICENSE" target="_blank" rel="noopener">MIT 授權</a> ·
             <a href="https://github.com/curiositech/some_claude_skills/blob/f3688811a5be25896a1522bb3161532728d2db30/.claude/skills/photo-composition-critic/SKILL.md" target="_blank" rel="noopener">GitHub 原始來源</a></p>
         </details>
-      </section>
+      </details>
       <section class="panel ai-grade-details" id="ai-grade-details" aria-label="AI 調色" hidden>
         <button type="button" id="ai-grade-analyze" class="accent" hidden>AI 自動調色</button>
-        <button type="button" id="ai-grade-apply" class="primary" aria-pressed="false" aria-describedby="ai-grade-summary" hidden>啟用 AI 調色</button>
+        <p id="ai-grade-progress" class="help" role="status" hidden></p>
         <p id="ai-grade-summary" class="help" role="status" hidden></p>
+        <p id="ai-compose-summary" class="help" hidden></p>
+        <div id="ai-review-actions" class="selection-actions" hidden>
+          <button type="button" id="ai-compose-preview" hidden>查看裁切框</button>
+          <button type="button" id="ai-result-preview" aria-pressed="false" hidden>分割預覽建議</button>
+          <button type="button" id="ai-apply-all" class="primary" hidden>套用構圖與調色</button>
+        </div>
+        <button type="button" id="ai-grade-apply" aria-pressed="false" aria-describedby="ai-grade-summary" hidden>啟用 AI 調色</button>
         <details id="ai-grade-plan" hidden>
           <summary>查看遮色片調整順序</summary>
           <ol id="ai-grade-regions"></ol>
@@ -337,6 +346,10 @@
         <progress id="library-progress" hidden max="1" value="0"></progress>
         <p id="library-status" class="help" role="status" aria-live="polite"></p>
         <ul id="library-errors" class="library-errors" hidden></ul>
+        <details id="library-plans" hidden>
+          <summary id="library-plan-summary">查看 AI 建議</summary>
+          <ul id="library-plan-list"></ul>
+        </details>
         <details id="library-styles" hidden>
           <summary id="library-styles-summary">查看各照片套用的風格</summary>
           <ul id="library-style-list"></ul>

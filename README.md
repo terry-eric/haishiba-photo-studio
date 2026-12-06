@@ -4,9 +4,9 @@
 
 ## 選圖流程
 
-1. 開啟照片，讓 AI 找主體或自己框出範圍，確認主體。
-2. 檢查引導線、前後景、留白與畫面邊緣。比較裁切建議或移動裁切框，確認一起保留的環境。
-3. 以已確認的主體分析調色與局部遮色片。在分割預覽中手動啟用 AI 調色，再逐張調整遮色片。儲存工作室專案可保留流程的確認結果。
+按「AI 自動調色」後，工作室依序辨識主體、評估主體周圍的構圖與裁切，最後產生調色和局部遮色片建議。構圖檢查把 Photo Composition Critic 的視覺重量、連續性、前後景與邊緣原則轉成像素評估，與目前的裁切對照。
+
+可以檢視裁切框或分割預覽整份建議。按下套用才會改變照片的裁切或調色，並可逐張微調遮色片。照片庫的「AI 智慧選風格」會依同一順序分析勾選的照片，等你審閱後再套用並匯出。手動選主體和裁切工具也可獨立使用。
 
 App 的「構圖 Skill 與來源」內附 Photo Composition Critic 原文及 MIT 授權。更多來源見[第三方授權與來源](outputs/青調工作台/THIRD_PARTY_NOTICES.md)。
 
@@ -32,3 +32,19 @@ npm ci --prefix work/qingtone-ai
 將 [SegFormer ADE20K ONNX](https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/blob/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx) 下載為 `work/qingtone-ai/sky.onnx`，供天空、主體和分區調色分析使用。檔案的 SHA-256 為 `3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2`。
 
 若要使用 AI 自動辨識場景風格，再將 [CLIP ViT-B/32 的量化 ONNX](https://huggingface.co/Xenova/clip-vit-base-patch32/blob/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/model_quantized.onnx) 下載為 `work/qingtone-ai/scene-clip.onnx`。模型載入在本機進行。
+
+自動分析優先使用同一張預覽及同一份語意分割結果。若已配置額外的主體模型，語意分割找不到可靠範圍時再使用它。批次匯出沿用已審閱的建議。
+
+## CLI 即時控制
+
+在啟動工作室的終端設定 `$env:PHOTO_STUDIO_CONTROL='1'`，再執行本機啟動指令。開啟 [可即時控制的工作室](http://localhost:4177/?live=1)，或在工作室按「連接 CLI」。請保留該分頁，指令會直接更新同一個畫面。
+
+```powershell
+node "outputs/青調工作台/cli.mjs" list .CR3
+node "outputs/青調工作台/cli.mjs" open <照片ID>
+node "outputs/青調工作台/cli.mjs" analyze
+node "outputs/青調工作台/cli.mjs" preview
+node "outputs/青調工作台/cli.mjs" status
+```
+
+也可以按 App 內的套用按鈕，或明確執行 `apply all` 或 `apply grade`。若同時連接多個分頁，使用 `sessions` 查看後加上 `--session ID`。使用非預設連接埠時，CLI 加上 `--port`。伺服器僅監聽本機迴路位址，CLI 金鑰保存在目前系統使用者的資料目錄。

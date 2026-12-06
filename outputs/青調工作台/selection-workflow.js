@@ -45,6 +45,48 @@ function selectionSampler({ raster, region } = {}) {
   return ({ x, y }) => colorRamp(0, feather, Math.min(x - left, right - x, y - top, bottom - y));
 }
 
+async function analyzePhotoWorkflow(source, { prompt = savedGradePrompt, rotation = 0, crop = FULL_CROP,
+  format = "free", subject = null, signal, onPhase = () => {} } = {}) {
+  const preview = await photoGradePreview(source);
+  onPhase("正在辨識主體…");
+  if (!subject) {
+    const timeout = AbortSignal.timeout(35_000);
+    const response = await fetch("./ai/subject?strategy=semantic", { method: "POST", body: preview,
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "無法辨識主體。");
+    const raster = readAiRaster(result);
+    if (raster && result.coverage >= .002 && result.coverage <= .985) {
+      subject = { raster, name: sceneNames[raster.scene] ?? "AI 辨識主體" };
+    }
+  }
+  signal?.throwIfAborted();
+  onPhase("正在比較構圖與主體周圍的留白…");
+  const proposed = subject ? await suggestCrop(source, rotation, crop, format, subject, { preview, guided: true }) : null;
+  const composition = {
+    base: [...crop], crop: proposed?.crop ?? [...crop], rotation,
+    note: !subject ? "主體範圍不夠明確，建議保留原構圖。" : proposed ?
+      `建議保留原框約 ${Math.round(proposed.area * 100)}% 的畫面。${proposed.contextKept === null ? "" :
+        `畫面保留了主體附近約 ${Math.round(proposed.contextKept * 100)}% 的可辨識細節。`}` :
+      "候選裁切未充分改善構圖，建議保留現有畫面。",
+  };
+  signal?.throwIfAborted();
+  onPhase("正在規劃調色與各區域的遮色片…");
+  const grade = await suggestPhotoGrade(source, prompt, subject, { preview, signal });
+  return { ...grade, subjectName: subject ? grade.subjectName : "未辨識到明確主體", composition };
+}
+
+function samePhotoFrame(a, b) {
+  return a.every((value, index) => Math.abs(value - b[index]) < 1e-6);
+}
+
+function suggestedPhotoCrop(suggestion) {
+  const frame = suggestion?.composition;
+  if (!frame || frame.rotation !== state.rotation || !samePhotoFrame(frame.base, state.crop) ||
+    samePhotoFrame(frame.crop, state.crop)) return null;
+  return frame.crop;
+}
+
 function syncSelectionWorkflow() {
   const section = $("selection-workflow");
   section.hidden = !state.source;
@@ -74,7 +116,7 @@ function syncSelectionWorkflow() {
   $("selection-keep-frame").disabled = state.busy;
   $("selection-frame-confirm").disabled = state.busy || Boolean(cropRequest);
   const waiting = gradeRequest?.source === state.source;
-  const hasGrade = workflowGradeMatches(state.aiStyle, subject);
+  const hasGrade = workflowGradeMatches(currentPhotoSuggestion(), subject);
   $("selection-grade").disabled = state.busy || waiting || !framed;
   $("selection-grade").textContent = waiting ? "正在分析調色…" : hasGrade ? "查看調色建議" : "分析調色與遮色片";
   $("selection-grade-note").textContent = subject ?
@@ -174,8 +216,8 @@ $("selection-grade").onclick = async () => {
   const subject = selectionSubject();
   if (!selectionAppearsInFrame(subject) || state.pointer) return;
   const source = state.source;
-  if (!workflowGradeMatches(state.aiStyle, subject)) await reviewPhotoGrade(source, subject);
-  if (state.source === source && workflowGradeMatches(state.aiStyle, subject)) {
+  if (!workflowGradeMatches(currentPhotoSuggestion(), subject)) await reviewPhotoGrade(source, subject);
+  if (state.source === source && workflowGradeMatches(currentPhotoSuggestion(), subject)) {
     $("ai-grade-apply").focus();
     $("ai-grade-plan").open = true;
   }
