@@ -1,0 +1,35 @@
+灰柴照片工作室 Windows 版第三方授權
+
+程式內引用的調色預設、構圖 Skill 與 CLIP
+  請見 outputs/studio/THIRD_PARTY_NOTICES.md 與同目錄的授權檔。
+
+Windows 安裝版另隨附下列元件
+  Node.js 24.18.0 — https://nodejs.org/dist/v24.18.0/
+     授權與隨附的第三方聲明見 licenses/NODE-LICENSE.txt。
+  CPython 3.14.10 Windows embeddable — https://www.python.org/downloads/release/python-31410/
+     Python Software Foundation License 及第三方聲明見 runtime/python/LICENSE.txt。
+  rawpy 0.28.0（MIT）— https://github.com/letmaik/rawpy/tree/v0.28.0
+     授權位於 work/qingtone-raw/rawpy-0.28.0.dist-info/licenses。
+  LibRaw — https://github.com/LibRaw/LibRaw/tree/b93f6e45c194f5df9b02a43b1af9a54b4f41f33f
+     以可替換的 raw_r.dll 隨 rawpy 載入。原始碼及上游授權收錄於 licenses/LibRaw-*-source.zip。
+     同一份上游原始碼可透過上方網址取得。
+  NumPy 2.4.6（BSD-3-Clause）— https://pypi.org/project/numpy/2.4.6/
+  Pillow 12.2.0（HPND）— https://pypi.org/project/Pillow/12.2.0/
+     NumPy、Pillow 與其隨附函式庫的授權位於 work/qingtone-raw 下各自的 .dist-info。
+  ONNX Runtime 1.31.1（MIT）— https://github.com/microsoft/onnxruntime
+     授權及第三方聲明見 licenses/ONNX-Runtime-*，取自同版 Microsoft.ML.OnnxRuntime NuGet 套件。
+  Sharp 0.35.6（Apache-2.0）— https://github.com/lovell/sharp
+  libvips 8.18.8 — https://github.com/libvips/libvips/tree/v8.18.8
+     可替換的 libvips DLL 隨 Sharp 提供。上游授權與原始碼見 licenses/libvips-*。
+     npm 套件版本鎖定於 work/qingtone-ai/package-lock.json，其他 npm 套件授權隨各套件保留。
+  U²-Net 的輕量前景模型 U²-NetP（Apache-2.0）— https://github.com/xuebinqin/U-2-Net
+     使用 rembg 發佈的 ONNX 轉檔。
+     https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx
+     上游及轉檔專案授權位於 licenses/U-2-Net-LICENSE.txt 與 licenses/rembg-LICENSE.txt。
+  Inno Setup 6 — https://jrsoftware.org/inno-setup
+     安裝程式以 Inno Setup 產生。
+
+Windows 先決條件
+  Microsoft Visual C++ v14 Redistributable（x64）
+     若系統缺少已驗證版本，安裝程式從 Microsoft 下載原廠套件。
+     https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/

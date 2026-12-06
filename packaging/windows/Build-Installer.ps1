@@ -1,0 +1,102 @@
+param(
+    [string]$Version = '0.1.0',
+    [Parameter(Mandatory = $true)][string]$Iscc
+)
+
+$ErrorActionPreference = 'Stop'
+if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a numeric version such as 0.1.0.' }
+$Repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$Build = Join-Path $Repo 'work/windows-build'
+$Downloads = Join-Path $Build 'downloads'
+$Output = Join-Path $Build 'release'
+$Payload = Join-Path $Build ('payload-' + [guid]::NewGuid().ToString('N'))
+$Web = Join-Path $Payload 'outputs/studio'
+$NodeRuntime = Join-Path $Payload 'runtime/node'
+$PythonRuntime = Join-Path $Payload 'runtime/python'
+$AiRuntime = Join-Path $Payload 'work/qingtone-ai'
+$RawRuntime = Join-Path $Payload 'work/qingtone-raw'
+$Licenses = Join-Path $Payload 'licenses'
+New-Item -ItemType Directory -Force -Path $Downloads,$Output,$Web,$NodeRuntime,$PythonRuntime,$AiRuntime,$RawRuntime,$Licenses | Out-Null
+
+function Get-Download([string]$Name, [string]$Uri, [string]$Sha = '') {
+    $path = Join-Path $Downloads $Name
+    if (!(Test-Path -LiteralPath $path) -or ($Sha -and (Get-FileHash -LiteralPath $path).Hash -ne $Sha)) {
+        Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $path -TimeoutSec 180
+    }
+    if ($Sha -and (Get-FileHash -LiteralPath $path).Hash -ne $Sha) { throw "Checksum mismatch: $Name" }
+    return $path
+}
+
+$nodeVersion = '24.18.0'
+$node = Get-Download "node-v$nodeVersion-win-x64.exe" "https://nodejs.org/dist/v$nodeVersion/win-x64/node.exe" '9a4eb5f1c29c6a2e93852ead46b999e284a6a5ca8bab4d4e241d587d025a52de'
+Copy-Item -LiteralPath $node -Destination (Join-Path $NodeRuntime 'node.exe')
+Copy-Item -LiteralPath (Get-Download 'NODE-LICENSE.txt' "https://raw.githubusercontent.com/nodejs/node/v$nodeVersion/LICENSE") -Destination $Licenses
+
+$python = Get-Download 'python-3.14.10-embed-amd64.zip' 'https://www.python.org/ftp/python/3.14.10/python-3.14.10-embed-amd64.zip' '90905e64a840557d8c1bc4f5b74db3d7ee85e3ffb217611cac1c7813acea4159'
+Expand-Archive -LiteralPath $python -DestinationPath $PythonRuntime
+@('python314.zip', '.', '..\..\work\qingtone-raw', '..\..\outputs\studio') |
+    Set-Content -LiteralPath (Join-Path $PythonRuntime 'python314._pth') -Encoding ASCII
+
+$wheels = @(
+    @{ project='rawpy'; version='0.28.0'; file='rawpy-0.28.0-cp314-cp314-win_amd64.whl'; hash='9105d9523c35c7c03841943151501c78b4bec5524c31a55d7071b47f271a6ca2' },
+    @{ project='numpy'; version='2.4.6'; file='numpy-2.4.6-cp314-cp314-win_amd64.whl'; hash='b507f5c4c1d508876d1819b6bf9a49d365b96320b5d4993426b33a23ca4b8261' },
+    @{ project='Pillow'; version='12.2.0'; file='pillow-12.2.0-cp314-cp314-win_amd64.whl'; hash='4e6c62e9d237e9b65fac06857d511e90d8461a32adcc1b9065ea0c0fa3a28150' }
+)
+foreach ($wheel in $wheels) {
+    $path = Join-Path $Downloads $wheel.file
+    if (!(Test-Path -LiteralPath $path) -or (Get-FileHash -LiteralPath $path).Hash -ne $wheel.hash) {
+        $metadata = Invoke-RestMethod -Uri "https://pypi.org/pypi/$($wheel.project)/$($wheel.version)/json" -TimeoutSec 30
+        $artifact = $metadata.urls | Where-Object filename -EQ $wheel.file
+        if (!$artifact -or $artifact.digests.sha256 -ne $wheel.hash) { throw "Unverified Python wheel: $($wheel.file)" }
+        $path = Get-Download $wheel.file $artifact.url $wheel.hash
+    }
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($path, $RawRuntime)
+}
+
+$source = Join-Path $Repo 'outputs/青調工作台'
+$appFiles = @('ai-controls.js','cli.mjs','control-auth.mjs','control-server.mjs','crop-suggestion.js',
+    'decode_raw.py','develop.js','index.html','library.css','library.js','live-control.js','LICENSE-CLIP.txt',
+    'LICENSE-EmulsionPresets.txt','photo-library.mjs','raw-decode.mjs','raw-photo.js','render.js','scene-style.mjs',
+    'segmentation.mjs','selection-workflow.js','server.mjs','studio.css','studio.js','THIRD_PARTY_NOTICES.md',
+    'thumbnail_raw.py','workspace-controls.js','zip.js','third_party')
+foreach ($file in $appFiles) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination $Web -Recurse }
+foreach ($name in 'package.json','package-lock.json') {
+    Copy-Item -LiteralPath (Join-Path $Repo "work/qingtone-ai/$name") -Destination $AiRuntime
+}
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund --prefix $AiRuntime
+if ($LASTEXITCODE) { throw 'Could not install the locked AI runtime.' }
+
+$clip = Get-Download 'scene-clip.onnx' 'https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/model_quantized.onnx' '0898a3facfdb27f0a041e57649b4989cfd094e4a0040d6ae75ed69917dfc7328'
+$foreground = Get-Download 'u2netp.onnx' 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx' '309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8'
+Copy-Item -LiteralPath $clip,$foreground -Destination $AiRuntime
+
+$librawRevision = 'b93f6e45c194f5df9b02a43b1af9a54b4f41f33f'
+Copy-Item -LiteralPath (Get-Download "LibRaw-$librawRevision-source.zip" "https://codeload.github.com/LibRaw/LibRaw/zip/$librawRevision") -Destination $Licenses
+Copy-Item -LiteralPath (Get-Download 'U-2-Net-LICENSE.txt' 'https://raw.githubusercontent.com/xuebinqin/U-2-Net/master/LICENSE') -Destination $Licenses
+Copy-Item -LiteralPath (Get-Download 'rembg-LICENSE.txt' 'https://raw.githubusercontent.com/danielgatis/rembg/main/LICENSE.txt') -Destination $Licenses
+$onnxNotices = Get-Download 'microsoft.ml.onnxruntime.1.31.1.nupkg' 'https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.31.1/microsoft.ml.onnxruntime.1.31.1.nupkg' '6871ccbc97f3d5bdb4095a1dcec33aa78d56f6ed8de5980ef5fa1d9f2e7c679a'
+$archive = [System.IO.Compression.ZipFile]::OpenRead($onnxNotices)
+try {
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('LICENSE'), (Join-Path $Licenses 'ONNX-Runtime-LICENSE.txt'))
+    [System.IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry('ThirdPartyNotices.txt'), (Join-Path $Licenses 'ONNX-Runtime-ThirdPartyNotices.txt'))
+} finally { $archive.Dispose() }
+Copy-Item -LiteralPath (Get-Download 'libvips-LICENSE.txt' 'https://raw.githubusercontent.com/libvips/libvips/v8.18.8/LICENSE') -Destination $Licenses
+Copy-Item -LiteralPath (Get-Download 'libvips-8.18.8-source.zip' 'https://codeload.github.com/libvips/libvips/zip/refs/tags/v8.18.8') -Destination $Licenses
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY.txt') -Destination (Join-Path $Payload '第三方授權.txt')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'HaishibaCli.cmd') -Destination $Payload
+
+$csc = Join-Path $env:windir 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+Push-Location $PSScriptRoot
+try {
+    $launcher = Join-Path $Payload 'HaishibaPhotoStudio.exe'
+    & $csc /nologo /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$launcher" /r:System.Windows.Forms.dll /r:System.Drawing.dll Launcher.cs
+    if ($LASTEXITCODE) { throw 'Launcher build failed.' }
+} finally { Pop-Location }
+
+& (Join-Path $PythonRuntime 'python.exe') -X utf8 -c 'import numpy, rawpy; from PIL import Image; print(numpy.__version__, rawpy.__version__, Image.__version__)'
+if ($LASTEXITCODE) { throw 'Bundled Python dependencies did not load.' }
+$Asset = Join-Path $Output "HaishibaPhotoStudio-$Version-win-x64-setup.exe"
+if (Test-Path -LiteralPath $Asset) { throw "Installer already exists: $Asset" }
+& $Iscc "/DAppVersion=$Version" "/DPayload=$Payload" "/DOutputDir=$Output" (Join-Path $PSScriptRoot 'Studio.iss')
+if ($LASTEXITCODE -or !(Test-Path -LiteralPath $Asset)) { throw 'Installer build failed.' }
+Write-Output $Asset

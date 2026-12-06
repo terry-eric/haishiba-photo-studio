@@ -1,5 +1,11 @@
 # 灰柴照片工作室
 
+## 下載 Windows 安裝版
+
+從 [GitHub Releases](https://github.com/terry-eric/haishiba-photo-studio/releases/latest) 下載 `HaishibaPhotoStudio-*-win-x64-setup.exe`。Windows 10／11 x64 安裝後，在開始功能表開啟「灰柴照片工作室」，會在預設瀏覽器顯示本機工作室。用「照片庫 → 開啟資料夾」即可瀏覽自己的照片。
+
+安裝檔已附所需的 Node.js、Python、RAW 解碼器與離線 AI 模型。如果電腦缺少新版 [Microsoft Visual C++ x64 執行環境](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)，安裝程式會從 Microsoft 下載，這一步需網路與管理員授權。公開版配備 U²-NetP 主體遮色片與 CLIP 場景調色，天空可以用手動遮色片或漸層調整。第三方授權與來源可從開始功能表的「第三方授權」開啟。要結束背景工作室，可從 Windows 通知區的圖示選「結束工作室」。
+
 本機執行的照片調色工具，可開啟 JPG、PNG 等常用圖片與相機 RAW，使用分割對照檢查調整。照片庫支援預設套用及批次匯出。局部工具包括遮色片、線性漸層與可調方向的補光。
 
 ## 選圖流程
@@ -29,7 +35,7 @@ python -m pip install --target work/qingtone-raw rawpy==0.28.0 Pillow
 npm ci --prefix work/qingtone-ai
 ```
 
-將 [SegFormer ADE20K ONNX](https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/blob/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx) 下載為 `work/qingtone-ai/sky.onnx`，供天空、主體和分區調色分析使用。檔案的 SHA-256 為 `3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2`。
+從原始碼啟動時，可以將 [U²-NetP ONNX](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx) 下載為 `work/qingtone-ai/u2netp.onnx`，供主體和分區調色分析使用。若符合 [NVIDIA SegFormer 研究與評估授權](https://github.com/NVlabs/SegFormer/blob/master/LICENSE)，也可自備 [SegFormer ADE20K ONNX](https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/blob/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx) 放在 `work/qingtone-ai/sky.onnx`，供天空與場景分區使用。
 
 若要使用 AI 自動辨識場景風格，再將 [CLIP ViT-B/32 的量化 ONNX](https://huggingface.co/Xenova/clip-vit-base-patch32/blob/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/model_quantized.onnx) 下載為 `work/qingtone-ai/scene-clip.onnx`。模型載入在本機進行。
 
@@ -57,3 +63,5 @@ node "outputs/青調工作台/cli.mjs" status
 也可以按 App 內的套用按鈕，或明確執行 `apply all` 或 `apply grade`。若同時連接多個分頁，使用 `sessions` 查看後加上 `--session ID`。使用非預設連接埠時，CLI 加上 `--port`。伺服器僅監聽本機迴路位址，CLI 金鑰保存在目前系統使用者的資料目錄。
 
 開著的工作室分頁會自動重連，重新整理後也會沿用同一個分頁的連線識別。CLI 會短暫等待尚未派送的指令，讓分頁有時間恢復連線。分頁關閉後，重新開啟即時工作室網址即可自動連線。
+
+Windows 安裝版內附 `HaishibaCli.cmd`，會使用已安裝的 Node.js 並連到工作室的 47197 連接埠。要從 CLI 掃描照片資料夾，可在啟動工作室前設定 `PHOTO_STUDIO_LIBRARY`。

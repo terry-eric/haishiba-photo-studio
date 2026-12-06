@@ -16,6 +16,8 @@
 
 本機執行時，把 [固定版本的量化模型](https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/model_quantized.onnx) 存到工作區的 `work/qingtone-ai/scene-clip.onnx`，與既有的 Sharp、ONNX Runtime 同目錄。SHA-256 為 `0898a3facfdb27f0a041e57649b4989cfd094e4a0040d6ae75ed69917dfc7328`。
 
+Windows 安裝版的主體遮色片使用 [U²-NetP](https://github.com/xuebinqin/U-2-Net)，採 [Apache-2.0 授權](https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE)。ONNX 權重由 [rembg 發佈](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)，SHA-256 為 `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`。自備的 SegFormer 權重受 [NVIDIA 研究及評估授權](https://github.com/NVlabs/SegFormer/blob/master/LICENSE) 約束。安裝版使用的其他程式庫來源及授權見安裝目錄的「第三方授權」。
+
 ## 選圖流程的構圖 Skill
 
 工作室的構圖檢查參考 [Erich Owens 的 Photo Composition Critic](https://github.com/curiositech/some_claude_skills/blob/f3688811a5be25896a1522bb3161532728d2db30/.claude/skills/photo-composition-critic/SKILL.md)，來源為 `curiositech/some_claude_skills`，固定於 commit `f3688811a5be25896a1522bb3161532728d2db30`。原始 [SKILL.md](third_party/photo-composition-critic/SKILL.md)、參考資料及 [MIT 授權](third_party/photo-composition-critic/LICENSE) 隨工作室附帶。UI 轉譯焦點、引導線、留白及裁切邊緣檢查，裁切候選使用工作室本機計算。

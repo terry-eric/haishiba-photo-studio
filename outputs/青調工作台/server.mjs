@@ -80,7 +80,7 @@ async function handleSegmentation(request, response, url) {
   segmenting = true;
   try {
     const models = previewOnly ? { ...await segmentationStatus(), style: await sceneStyleReady() } : await segmentationStatus();
-    const ready = kind === "grade" ? models.sky : models[kind];
+    const ready = kind === "grade" ? models.sky || models.saliency : models[kind];
     if (!ready) {
       json(response, 503, { error: "本機 AI 模型尚未就緒。" });
       return;
@@ -103,7 +103,7 @@ async function handleSegmentation(request, response, url) {
         console.error("Scene classification failed:", error.message);
         return { scene: "unavailable" };
       }) : { scene: "unavailable" };
-      json(response, 200, { scene, ...await segmentGrade(photo, scene, models.saliency) });
+      json(response, 200, { scene, ...await segmentGrade(photo, scene, models) });
     } else {
       json(response, 200, kind === "style" ? await classifySceneStyle(photo) :
         await segmentPhoto(kind, photo, { ...models, semanticFirst: url.searchParams.get("strategy") === "semantic" }));
@@ -123,6 +123,10 @@ const server = createServer(async (request, response) => {
   }
   const url = new URL(request.url, `http://${host}:${port}`);
   const path = url.pathname;
+  if (path === "/studio/status" && request.method === "GET") {
+    json(response, 200, { app: "haishiba-photo-studio" });
+    return;
+  }
   if (path.startsWith("/control/")) {
     if (liveControl) await liveControl(request, response, url);
     else json(response, 404, { error: "即時 CLI 未啟用。" });

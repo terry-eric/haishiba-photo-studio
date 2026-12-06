@@ -22,7 +22,8 @@ const SCENE_GROUPS = [
 ];
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
-const modelFile = { sky: join(runtime, "sky.onnx"), subject: join(runtime, "subject.onnx") };
+const modelFile = { sky: join(runtime, "sky.onnx"), subject: join(runtime, "subject.onnx"),
+  portableSubject: join(runtime, "u2netp.onnx") };
 const models = new Map();
 let recentPhoto = null;
 const clamp = (value, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, value));
@@ -35,8 +36,9 @@ export async function segmentationStatus() {
     return { sky: false, subject: false, saliency: false };
   }
   const checks = await Promise.all(Object.values(modelFile).map((path) => access(path).then(() => true, () => false)));
-  const [sky, saliency] = checks;
-  return { sky, subject: sky || saliency, saliency };
+  const [sky, standardSubject, portableSubject] = checks;
+  const saliency = standardSubject || portableSubject;
+  return { sky, subject: sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
 }
 
 function loadModel(kind) {
@@ -53,15 +55,25 @@ function loadModel(kind) {
   return models.get(kind);
 }
 
-function channelInput(rgb) {
-  const pixels = MODEL_INPUT ** 2;
+function channelInput(rgb, peak = 255) {
+  const pixels = rgb.length / 3;
   const result = new Float32Array(3 * pixels);
   for (let i = 0; i < pixels; i++) {
     for (let channel = 0; channel < 3; channel++) {
-      result[channel * pixels + i] = (rgb[i * 3 + channel] / 255 - MEAN[channel]) / STD[channel];
+      result[channel * pixels + i] = (rgb[i * 3 + channel] / peak - MEAN[channel]) / STD[channel];
     }
   }
   return result;
+}
+
+function foregroundProbability(output, portable) {
+  if (!portable) return modelProbability(output);
+  const [batch, channels, height, width] = output.dims;
+  if (batch !== 1 || channels !== 1 || !height || !width) throw new Error("前景模型傳回了無法辨識的遮罩。");
+  let min = 1, max = 0;
+  for (const value of output.data) { min = Math.min(min, value); max = Math.max(max, value); }
+  const range = Math.max(max - min, 1e-6);
+  return { probability: output.data.map((value) => (value - min) / range), width, height };
 }
 
 function modelProbability(output, labels = null) {
@@ -120,7 +132,7 @@ function sceneSubject(output, preferred) {
 async function infer(kind, tensor) {
   const model = await loadModel(kind);
   const outputs = await model.run({ [model.inputNames[0]]: tensor });
-  return outputs[model.outputNames.at(-1)];
+  return outputs[kind === "portableSubject" ? model.outputNames[0] : model.outputNames.at(-1)];
 }
 
 // Subject and grade requests use the same preview. Keep only the last decoded image and its model output.
@@ -132,10 +144,10 @@ async function photoAnalysis(bytes) {
     entry.inputs.catch(() => { if (recentPhoto === entry) recentPhoto = null; });
   }
   const { inputs, predictions } = recentPhoto;
-  const { tensor, guidePixels } = await inputs;
+  const { tensorFor, guidePixels } = await inputs;
   return { guidePixels, predict(kind) {
     if (!predictions.has(kind)) {
-      const prediction = infer(kind, tensor).catch((error) => {
+      const prediction = tensorFor(kind === "portableSubject" ? 320 : MODEL_INPUT).then((tensor) => infer(kind, tensor)).catch((error) => {
         predictions.delete(kind);
         throw error;
       });
@@ -219,12 +231,18 @@ async function photoInputs(bytes) {
   const ort = requireRuntime("onnxruntime-node");
   const image = sharp(bytes, { limitInputPixels: 90_000_000 })
     .autoOrient().flatten({ background: "#e9e9e9" }).toColourspace("srgb");
-  const [modelPixels, guidePixels] = await Promise.all([
-    image.clone().resize(MODEL_INPUT, MODEL_INPUT, { fit: "fill", kernel: "cubic" }).removeAlpha().raw().toBuffer(),
-    image.clone().resize(MASK_EDGE, MASK_EDGE, { fit: "inside" }).removeAlpha().raw().toBuffer({ resolveWithObject: true }),
-  ]);
-  const tensor = new ort.Tensor("float32", channelInput(modelPixels), [1, 3, MODEL_INPUT, MODEL_INPUT]);
-  return { tensor, guidePixels };
+  const guidePixels = await image.clone().resize(MASK_EDGE, MASK_EDGE, { fit: "inside" })
+    .removeAlpha().raw().toBuffer({ resolveWithObject: true });
+  const tensors = new Map();
+  async function tensorFor(size) {
+    if (!tensors.has(size)) tensors.set(size, (async () => {
+      const pixels = await image.clone().resize(size, size, { fit: "fill", kernel: "cubic" }).removeAlpha().raw().toBuffer();
+      const peak = size === 320 ? pixels.reduce((max, value) => Math.max(max, value), 1) : 255;
+      return new ort.Tensor("float32", channelInput(pixels, peak), [1, 3, size, size]);
+    })().catch((error) => { tensors.delete(size); throw error; }));
+    return tensors.get(size);
+  }
+  return { tensorFor, guidePixels };
 }
 
 function rasterize(estimated, guidePixels, kind) {
@@ -248,7 +266,7 @@ function encodeRegion(mask, guide, scene, coverage = rasterCoverage(mask)) {
   return { width, height, data: Buffer.from(mask).toString("base64"), coverage, scene };
 }
 
-export async function segmentPhoto(kind, bytes, { sky, saliency, semanticFirst = false }) {
+export async function segmentPhoto(kind, bytes, { sky, saliency, portableSubject, semanticFirst = false }) {
   const { predict, guidePixels } = await photoAnalysis(bytes);
   if (kind === "subject" && sky && (semanticFirst || !saliency)) {
     const logits = await predict("sky");
@@ -260,7 +278,9 @@ export async function segmentPhoto(kind, bytes, { sky, saliency, semanticFirst =
     }
     if (!saliency) return encodeRegion(new Uint8Array(guidePixels.info.width * guidePixels.info.height), guidePixels, null);
   }
-  let estimated = modelProbability(await predict(kind), kind === "sky" ? [SKY_CLASS] : null);
+  const portable = kind === "subject" && portableSubject;
+  let estimated = kind === "sky" ? modelProbability(await predict("sky"), [SKY_CLASS]) :
+    foregroundProbability(await predict(portable ? "portableSubject" : "subject"), portable);
   let scene = null;
   if (kind === "subject") {
     const detected = estimated.probability.reduce((count, value) => count + Number(value > 0.5), 0);
@@ -310,18 +330,19 @@ function subjectEdit(subject, light) {
   };
 }
 
-export async function segmentGrade(bytes, scene, canSegmentSubject) {
+export async function segmentGrade(bytes, scene, capabilities) {
   const { predict, guidePixels: guide } = await photoAnalysis(bytes);
-  const logits = await predict("sky");
+  const logits = capabilities.sky ? await predict("sky") : null;
   const semanticMask = (labels, kind = "subject") => rasterize(modelProbability(logits, labels), guide, kind);
-  const sky = semanticMask([SKY_CLASS], "sky");
+  const sky = logits ? semanticMask([SKY_CLASS], "sky") : new Uint8Array(guide.info.width * guide.info.height);
   const preferred = { water: "water", portrait: "person", garden: "trees" }[scene];
-  const group = sceneSubject(logits, preferred);
+  const group = logits && sceneSubject(logits, preferred);
   let subject = group ? semanticMask(group.classes) : null;
   let subjectKind = group?.name;
   if (subject && rasterCoverage(subject) < 0.006) subject = null;
-  if (!subject && canSegmentSubject) {
-    const candidate = rasterize(modelProbability(await predict("subject")), guide, "subject");
+  if (!subject && capabilities.saliency) {
+    const portable = capabilities.portableSubject;
+    const candidate = rasterize(foregroundProbability(await predict(portable ? "portableSubject" : "subject"), portable), guide, "subject");
     const coverage = rasterCoverage(candidate);
     if (coverage >= 0.012 && coverage <= 0.65) { subject = candidate; subjectKind = "subject"; }
   }
