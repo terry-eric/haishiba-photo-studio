@@ -44,7 +44,7 @@ const state = {
   aiStyle: null, aiDevelop: null, aiStyleEnabled: false,
   aiPending: null, workflowPreview: null,
   selectionFlow: null,
-  rotation: 0, crop: [...FULL_CROP], cropDraft: [...FULL_CROP], cropPreview: false, cropMove: false,
+  rotation: 0, crop: [...FULL_CROP], cropDraft: [...FULL_CROP], cropView: "frame", cropMove: false,
 };
 const visibleMasks = () => state.aiStyleEnabled ? state.masks : state.masks.filter((mask) => !mask.aiGrade);
 const activeMask = () => visibleMasks().find((mask) => mask.id === state.active);
@@ -109,6 +109,7 @@ function restore(from, to, note) {
   state.crop = saved.crop;
   state.selectionFlow = saved.selectionFlow;
   state.cropDraft = [...state.crop];
+  state.cropView = "frame";
   state.cropMove = false;
   clearCropSuggestion();
   state.pick = false;
@@ -303,7 +304,7 @@ function renderGuide() {
   const { width, height } = guide;
   context.clearRect(0, 0, width, height);
   if (state.panel === "crop") {
-    if (!state.cropPreview) drawCropGuide(context, width, height);
+    if (state.cropView === "frame") drawCropGuide(context, width, height);
     return;
   }
   const mask = activeComponent();
@@ -409,7 +410,10 @@ function requestDraw() {
 }
 
 function previewCrop() {
-  if (state.panel === "crop") return state.cropPreview ? readCrop(state.cropDraft) : FULL_CROP;
+  if (state.panel === "crop") {
+    if (state.cropView === "before") return state.crop;
+    return state.cropView === "after" ? readCrop(state.cropDraft) : FULL_CROP;
+  }
   return state.workflowPreview?.crop ?? state.crop;
 }
 
@@ -574,7 +578,7 @@ async function openPhoto(file, demo = false, project = null) {
     state.rotation = 0;
     state.crop = [...FULL_CROP];
     state.cropDraft = [...FULL_CROP];
-    state.cropPreview = false;
+    state.cropView = "frame";
     state.cropMove = false;
     $("crop-ratio").value = "free";
     clearCropSuggestion();
@@ -596,6 +600,7 @@ async function openPhoto(file, demo = false, project = null) {
     frame.hidden = false;
     syncUI();
     fit();
+    if (!demo && typeof recordOpenedPhoto === "function") recordOpenedPhoto(file);
     setStatus(project ? "編輯檔已開啟，調整和遮色片可繼續修改。" :
       demo ? "青池範例已套用冰面遮色片。" : "按「AI 自動調色」分析主體、構圖與調色建議。");
     return true;
@@ -691,7 +696,7 @@ guide.addEventListener("pointerdown", (event) => {
   if (event.button !== 0) return;
   const display = pointFrom(event);
   if (state.panel === "crop") {
-    if (state.cropPreview) return;
+    if (state.cropView !== "frame") return;
     clearCropSuggestion();
     const point = viewportToPhoto(display), moveCrop = insideMovableCrop(point);
     state.pointer = { id: event.pointerId, crop: true, point, moveCrop, previousCrop: state.cropDraft };
@@ -743,7 +748,7 @@ guide.addEventListener("pointerdown", (event) => {
 function movePointer(event) {
   const action = state.pointer;
   if (!action) {
-    if (state.panel === "crop" && !navigation.pan && !state.cropPreview) {
+    if (state.panel === "crop" && !navigation.pan && state.cropView === "frame") {
       guide.style.cursor = insideMovableCrop(viewportToPhoto(pointFrom(event))) ? "move" : "crosshair";
     }
     return;

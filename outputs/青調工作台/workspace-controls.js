@@ -7,6 +7,8 @@ const CURVE_PAD = 10;
 let curveDrag = null;
 let gradeRequest = null;
 let cropRequest = null;
+let reviewFraming = null;
+const cropViews = [...document.querySelectorAll("[data-crop-view]")];
 
 function setCropNote(message) {
   const note = $("crop-suggestion-status");
@@ -27,21 +29,29 @@ function syncCropSuggestion() {
   suggest.textContent = cropRequest ? "正在分析構圖…" : "構圖建議";
   const preview = $("crop-preview");
   preview.disabled = !state.source || state.busy;
-  preview.setAttribute("aria-pressed", state.cropPreview);
-  preview.textContent = state.cropPreview ? "回到裁切框" : "預覽裁後";
+  preview.setAttribute("aria-pressed", state.cropView === "after");
+  preview.textContent = state.cropView === "after" ? "回到裁切框" : "預覽裁後";
+  $("crop-compare").hidden = state.panel !== "crop";
+  $("color-compare").hidden = state.panel === "crop";
+  for (const control of cropViews) {
+    control.disabled = state.busy;
+    control.setAttribute("aria-pressed", control.dataset.cropView === state.cropView);
+  }
   if (typeof syncSelectionWorkflow === "function") syncSelectionWorkflow();
 }
 
 function changePanel(panel) {
   if (state.pointer || panel === state.panel) return;
+  const framing = currentReviewFraming();
+  if (state.panel === "crop" && framing) framing.crop = readCrop(state.cropDraft);
   state.workflowPreview = null;
-  state.cropPreview = false;
+  state.cropView = "frame";
   state.cropMove = false;
   clearCropSuggestion();
   state.panel = panel;
   state.pick = false;
   if (panel === "crop") {
-    state.cropDraft = [...state.crop];
+    state.cropDraft = [...(framing?.crop ?? state.crop)];
     state.view = 1;
   }
   $("controls-panel").scrollTop = 0;
@@ -67,7 +77,7 @@ function syncWorkspacePanels(mask, component) {
   $("subject-brighten").hidden = mask?.type !== "ai-subject";
   $("subject-brighten").disabled = !mask?.enabled || mask.adjustments.exposure !== 0;
   if (state.source) {
-    const size = outputSize(state.source, state.rotation, state.crop);
+    const size = outputSize(state.source, state.rotation, state.workflowPreview?.crop ?? state.crop);
     $("dimensions").textContent = `${size.width} × ${size.height} px${state.source.raw ? " · RAW" : ""}`;
     paintCurve();
     refreshCropSize();
@@ -317,13 +327,26 @@ function currentPhotoSuggestion() {
   return state.aiPending ?? state.aiStyle;
 }
 
+function currentReviewFraming(suggestion = currentPhotoSuggestion()) {
+  if (reviewFraming && reviewFraming.suggestion === suggestion && reviewFraming.source === state.source &&
+    reviewFraming.base === state.crop && reviewFraming.rotation === state.rotation) return reviewFraming;
+  return null;
+}
+
+function framedPhotoCrop(suggestion) {
+  const framing = currentReviewFraming(suggestion);
+  if (!framing) return typeof suggestedPhotoCrop === "function" ? suggestedPhotoCrop(suggestion) : null;
+  const crop = state.panel === "crop" ? readCrop(state.cropDraft) : framing.crop;
+  return samePhotoFrame(state.crop, crop) ? null : crop;
+}
+
 function syncGradeControls() {
   const available = location.protocol !== "file:";
   const waiting = gradeRequest?.source === state.source;
   const suggestion = currentPhotoSuggestion();
   const canApply = Boolean(suggestion && !state.busy && !waiting);
   const composed = suggestion?.composition;
-  const crop = typeof suggestedPhotoCrop === "function" ? suggestedPhotoCrop(suggestion) : null;
+  const crop = framedPhotoCrop(suggestion);
   $("ai-grade-details").hidden = !available;
   $("ai-grade-analyze").hidden = !available || !state.source;
   $("ai-grade-analyze").disabled = state.busy || waiting;
@@ -332,8 +355,11 @@ function syncGradeControls() {
   $("ai-grade-progress").textContent = waiting ? gradeRequest.phase : "";
   $("ai-review-actions").hidden = !composed;
   $("ai-compose-summary").hidden = !composed;
-  $("ai-compose-summary").textContent = composed ? `構圖建議 · ${composed.note}` : "";
-  $("ai-compose-preview").hidden = !crop;
+  const originalSuggestion = typeof suggestedPhotoCrop === "function" ? suggestedPhotoCrop(suggestion) : null;
+  const editedCrop = crop && (!originalSuggestion || !samePhotoFrame(crop, originalSuggestion));
+  $("ai-compose-summary").textContent = composed ?
+    `構圖建議 · ${composed.note}${editedCrop ? " 目前預覽採用手動裁切框。" : ""}` : "";
+  $("ai-compose-preview").hidden = !composed;
   $("ai-compose-preview").disabled = !canApply;
   $("ai-result-preview").hidden = !composed;
   $("ai-result-preview").disabled = !canApply;
@@ -401,6 +427,7 @@ async function reviewPhotoGrade(source, subject = null) {
 function showPhotoSuggestion(suggestion) {
   state.aiPending = suggestion;
   state.workflowPreview = null;
+  reviewFraming = null;
   syncUI();
   fit();
   $("ai-grade-plan").open = Boolean(suggestion.regions.length);
@@ -413,26 +440,29 @@ $("ai-grade-analyze").onclick = () => {
 };
 
 $("ai-compose-preview").onclick = () => {
-  const crop = suggestedPhotoCrop(currentPhotoSuggestion());
-  if (!crop || state.pointer || state.busy) return;
+  const suggestion = currentPhotoSuggestion();
+  if (!suggestion?.composition || state.pointer || state.busy) return;
+  const current = framedPhotoCrop(suggestion);
+  const crop = current ?? (state.panel === "crop" && !currentReviewFraming(suggestion) ? readCrop(state.cropDraft) : state.crop);
   state.workflowPreview = null;
   changePanel("crop");
   state.cropDraft = [...crop];
-  state.cropPreview = false;
-  state.cropMove = false;
-  refreshCropSize();
-  setCropNote("已標出 AI 建議範圍，可移動框線或預覽裁後。");
-  fit();
+  reviewFraming = { suggestion, source: state.source, base: state.crop, rotation: state.rotation, crop: [...crop] };
+  const hasCrop = !samePhotoFrame(crop, state.crop);
+  setCropView(hasCrop ? "after" : "frame");
+  setCropNote(hasCrop ? "用照片上方的「裁切前／裁切框／裁切後」比較。" :
+    "AI 建議維持構圖。可選比例或拖曳裁切框，再比較裁切前後。");
 };
 
 $("ai-result-preview").onclick = () => {
   const suggestion = currentPhotoSuggestion();
   if (!suggestion || state.pointer || state.busy) return;
   const show = !state.workflowPreview;
+  const crop = framedPhotoCrop(suggestion);
   changePanel("global");
   const manualMasks = state.masks.filter((mask) => !mask.aiGrade);
   state.workflowPreview = show ? {
-    crop: suggestedPhotoCrop(suggestion) ?? state.crop,
+    crop: crop ?? state.crop,
     develop: suggestion.preserveGlobal ? state.global : suggestion.develop,
     masks: [...manualMasks, ...suggestion.regions.slice(0, MAX_MASKS - manualMasks.length)
       .map((region, index) => gradeMask(region, -1 - index))],
@@ -441,14 +471,15 @@ $("ai-result-preview").onclick = () => {
   state.overlay = $("overlay").checked = false;
   syncUI();
   fit();
-  setStatus(show ? "分割預覽建議 · 左側原圖，右側為建議效果。" : "已回到目前編輯結果。");
+  setStatus(show ? (crop ? "同一裁切的分割預覽 · 左側原色，右側為建議調色。" :
+    "分割預覽建議 · 左側原圖，右側為建議效果。") : "已回到目前編輯結果。");
 };
 
 function applyPhotoSuggestion(withCrop = false) {
   const suggestion = currentPhotoSuggestion();
   if (!state.source || !suggestion || state.busy || state.pointer || gradeRequest?.source === state.source) return;
   const isNew = Boolean(state.aiPending);
-  const crop = withCrop ? suggestedPhotoCrop(suggestion) : null;
+  const crop = withCrop ? framedPhotoCrop(suggestion) : null;
   if (withCrop && !crop) return;
   const enable = isNew || withCrop || !state.aiStyleEnabled;
   const { regions = [], develop, preserveGlobal, styleName } = suggestion;
@@ -537,8 +568,13 @@ function refreshCropSize() {
   if (!state.source) return;
   const size = outputSize(state.source, state.rotation, state.cropDraft);
   $("crop-size").textContent = `裁切後 ${size.width} × ${size.height} px`;
-  $("crop-move").disabled = state.cropPreview || !canMoveCrop();
+  $("crop-move").disabled = state.cropView !== "frame" || !canMoveCrop();
   $("crop-move").setAttribute("aria-pressed", state.cropMove);
+  if (state.panel === "crop") {
+    const shown = outputSize(state.source, state.rotation, previewCrop());
+    $("dimensions").textContent = `${shown.width} × ${shown.height} px${state.source.raw ? " · RAW" : ""}`;
+    syncGradeControls();
+  }
 }
 
 function setCropDraft(start, end) {
@@ -612,15 +648,16 @@ $("rotate-right").onclick = () => rotatePhoto(1);
 $("crop-ratio").onchange = () => {
   clearCropSuggestion();
   applyRatio();
-  if (state.cropPreview) fit();
+  if (state.cropView === "after") fit();
 };
 $("crop-reset").onclick = () => {
-  state.cropPreview = false;
+  state.cropView = "frame";
   state.cropMove = false;
   clearCropSuggestion();
   state.cropDraft = [...FULL_CROP];
   $("crop-ratio").value = "free";
   refreshCropSize();
+  syncCropSuggestion();
   fit();
 };
 $("crop-apply").onclick = () => {
@@ -632,26 +669,31 @@ $("crop-apply").onclick = () => {
   selectPhotoComparison();
   changePanel("masks");
 };
-$("crop-preview").onclick = () => {
-  if (state.busy || state.pointer || !state.source) return;
-  state.cropPreview = !state.cropPreview;
+function setCropView(view) {
+  if (state.busy || state.pointer || !state.source || state.panel !== "crop") return;
+  state.cropView = view;
+  if (view !== "frame") state.cropMove = false;
   refreshCropSize();
   syncCropSuggestion();
   fit();
-};
+}
+
+$("crop-preview").onclick = () => setCropView(state.cropView === "after" ? "frame" : "after");
+for (const control of cropViews) control.onclick = () => setCropView(control.dataset.cropView);
 $("crop-move").onclick = () => {
-  if (state.busy || state.pointer || state.cropPreview || !canMoveCrop()) return;
+  if (state.busy || state.pointer || state.cropView !== "frame" || !canMoveCrop()) return;
   state.cropMove = !state.cropMove;
   refreshCropSize();
   setCropNote(state.cropMove ? "拖曳照片或用方向鍵移動裁切框，大小與比例會保留。" : "");
 };
 $("crop-move").onkeydown = (event) => {
-  if (!state.cropMove || state.cropPreview || state.pointer) return;
+  if (!state.cropMove || state.cropView !== "frame" || state.pointer) return;
   const direction = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
   if (!direction) return;
   event.preventDefault();
   const step = event.shiftKey ? .04 : .01;
   state.cropDraft = translatedCrop(state.cropDraft, direction[0] * step, direction[1] * step);
+  refreshCropSize();
   requestDraw();
 };
 async function reviewCropSuggestion() {
@@ -672,9 +714,10 @@ async function reviewCropSuggestion() {
       setCropNote("目前沒有更好的自動裁切候選。可以保留原框，或手動移動裁切框再比較。");
       return;
     }
-    state.cropPreview = false;
+    state.cropView = "frame";
     state.cropDraft = crop;
     refreshCropSize();
+    syncCropSuggestion();
     fit();
     setCropNote("已標出建議範圍。可預覽裁後畫面，滿意再套用。");
   } catch (error) {

@@ -184,7 +184,7 @@ $("selection-keep-frame").onclick = () => {
   if (state.busy || state.pointer) return;
   changePanel("crop");
   state.cropDraft = [...state.crop];
-  state.cropPreview = false;
+  state.cropView = "frame";
   $("crop-ratio").value = "free";
   clearCropSuggestion();
   refreshCropSize();

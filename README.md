@@ -40,11 +40,20 @@ npm ci --prefix work/qingtone-ai
 在啟動工作室的終端設定 `$env:PHOTO_STUDIO_CONTROL='1'`，再執行本機啟動指令。開啟 [可即時控制的工作室](http://localhost:4177/?live=1)，或在工作室按「連接 CLI」。請保留該分頁，指令會直接更新同一個畫面。
 
 ```powershell
+node "outputs/青調工作台/cli.mjs" review --ratio 16:9
+node "outputs/青調工作台/cli.mjs" review --next-raw --ratio 16:9
+```
+
+這會用目前分頁的照片，依序產生構圖、調色與遮色片建議，並顯示相同裁切的分割預覽。要先開啟照片可加 `--photo ID`，或用 `--next-raw` 從已設定的本機照片庫挑一張未開啟的 RAW。照片成功在編輯器開啟後，紀錄會保留在該瀏覽器，照片庫可以勾選「只看未開啟」。輸出的 `elapsedMs` 是 CLI 執行時間。
+
+```powershell
 node "outputs/青調工作台/cli.mjs" list .CR3
-node "outputs/青調工作台/cli.mjs" open <照片ID>
+node "outputs/青調工作台/cli.mjs" open "照片ID"
 node "outputs/青調工作台/cli.mjs" analyze
 node "outputs/青調工作台/cli.mjs" preview
 node "outputs/青調工作台/cli.mjs" status
 ```
 
 也可以按 App 內的套用按鈕，或明確執行 `apply all` 或 `apply grade`。若同時連接多個分頁，使用 `sessions` 查看後加上 `--session ID`。使用非預設連接埠時，CLI 加上 `--port`。伺服器僅監聽本機迴路位址，CLI 金鑰保存在目前系統使用者的資料目錄。
+
+開著的工作室分頁會自動重連，重新整理後也會沿用同一個分頁的連線識別。CLI 會短暫等待尚未派送的指令，讓分頁有時間恢復連線。分頁關閉後，重新開啟即時工作室網址即可自動連線。

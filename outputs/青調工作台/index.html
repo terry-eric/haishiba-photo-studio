@@ -50,10 +50,15 @@
           <strong id="filename">選擇照片</strong>
           <span id="dimensions">RAW · JPG · PNG · WebP · AVIF</span>
         </div>
-        <div class="segmented compare" role="group" aria-label="原圖對比">
+        <div class="segmented compare" id="color-compare" role="group" aria-label="原圖對比">
           <button type="button" data-view="0" aria-pressed="false" disabled>原圖</button>
           <button type="button" data-view="2" aria-pressed="false" disabled>分割</button>
           <button type="button" data-view="1" aria-pressed="true" disabled>調色</button>
+        </div>
+        <div class="segmented compare" id="crop-compare" role="group" aria-label="裁切前後" hidden>
+          <button type="button" data-crop-view="before" aria-pressed="false">裁切前</button>
+          <button type="button" data-crop-view="frame" aria-pressed="true">裁切框</button>
+          <button type="button" data-crop-view="after" aria-pressed="false">裁切後</button>
         </div>
         <div class="segmented zoom-controls" id="zoom-controls" role="group" aria-label="照片縮放" hidden>
           <button type="button" id="zoom-out" aria-label="縮小照片" title="縮小照片">−</button>
@@ -147,7 +152,7 @@
         <p id="ai-grade-summary" class="help" role="status" hidden></p>
         <p id="ai-compose-summary" class="help" hidden></p>
         <div id="ai-review-actions" class="selection-actions" hidden>
-          <button type="button" id="ai-compose-preview" hidden>查看裁切框</button>
+          <button type="button" id="ai-compose-preview" hidden>裁切前後預覽</button>
           <button type="button" id="ai-result-preview" aria-pressed="false" hidden>分割預覽建議</button>
           <button type="button" id="ai-apply-all" class="primary" hidden>套用構圖與調色</button>
         </div>
@@ -314,6 +319,7 @@
         <select id="library-filter" aria-label="檔案類型">
           <option value="raw">RAW</option><option value="all">全部照片</option><option value="image">JPG、PNG 等</option>
         </select>
+        <label class="help"><input type="checkbox" id="library-unopened"> 只看未開啟</label>
       </div>
       <div class="library-photo-area">
         <div id="library-grid" class="library-grid"></div>

@@ -3,6 +3,9 @@
 const libraryDialog = $("library");
 const PAGE_SIZE = 24;
 const photoSuffix = /\.(avif|jpe?g|png|webp)$/i;
+const openedPhotoPrefix = "qingtone.opened-photo.v1:";
+const openedThisTab = new Set();
+const libraryFileKeys = new WeakMap();
 const album = {
   title: "", items: [], page: 0, selected: new Set(), known: null,
   objectUrls: [], matches: [], pageItems: [], loading: false, batch: null, archive: null,
@@ -11,6 +14,34 @@ const album = {
 
 function setLibraryStatus(text) {
   $("library-status").textContent = text;
+}
+
+function localPhotoKey(file) {
+  return JSON.stringify(["file", file.webkitRelativePath || file.name, file.size, file.lastModified]);
+}
+
+function libraryPhotoKey(folder, photo) {
+  return photo.file ? localPhotoKey(photo.file) : JSON.stringify(["library", folder, photo.id]);
+}
+
+function hasOpenedPhoto(folder, photo) {
+  const key = openedPhotoPrefix + libraryPhotoKey(folder, photo);
+  try { return openedThisTab.has(key) || localStorage.getItem(key) === "1"; }
+  catch { return openedThisTab.has(key); }
+}
+
+function recordOpenedPhoto(file) {
+  const key = openedPhotoPrefix + (libraryFileKeys.get(file) ?? localPhotoKey(file));
+  openedThisTab.add(key);
+  try { localStorage.setItem(key, "1"); }
+  catch { /* Keep the record in this tab if browser storage is unavailable. */ }
+}
+
+async function readLibraryManifest() {
+  const response = await fetch("./library/manifest");
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || "無法讀取資料夾。");
+  return result;
 }
 
 function syncBatchControls() {
@@ -84,7 +115,10 @@ function cardFor(photo) {
   const name = document.createElement("strong");
   name.textContent = photo.name;
   name.title = photo.relativePath;
-  bottom.append(name, button("開啟", () => openLibraryPhoto(photo), `開啟 ${photo.relativePath}`));
+  const opened = hasOpenedPhoto(album.title, photo);
+  const open = button(opened ? "再開啟" : "開啟", () => openLibraryPhoto(photo), `開啟 ${photo.relativePath}`);
+  if (opened) open.title = "這張照片已開啟過";
+  bottom.append(name, open);
   label.append(thumb);
   card.append(label, bottom);
   return card;
@@ -94,8 +128,10 @@ function renderLibrary() {
   resetThumbs();
   const term = $("library-search").value.trim().toLocaleLowerCase();
   const type = $("library-filter").value;
+  const unopened = $("library-unopened").checked;
   const matches = album.items.filter((photo) => {
     if ((type === "raw" && !photo.raw) || (type === "image" && photo.raw)) return false;
+    if (unopened && hasOpenedPhoto(album.title, photo)) return false;
     return !term || photo.relativePath.toLocaleLowerCase().includes(term);
   });
   album.matches = matches;
@@ -135,9 +171,7 @@ async function openKnownAlbum() {
   syncBatchControls();
   setLibraryStatus("正在讀取資料夾…");
   try {
-    const response = await fetch("./library/manifest");
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "無法讀取資料夾。");
+    const result = await readLibraryManifest();
     setAlbum(result.name, result.items);
   } catch (error) {
     setLibraryStatus(error.message);
@@ -151,12 +185,14 @@ function selectedPhotos() {
   return album.items.filter(({ id }) => album.selected.has(id));
 }
 
-async function libraryPhotoFile(photo) {
+async function libraryPhotoFile(photo, folder = album.title) {
   if (photo.file) return photo.file;
   const response = await fetch(`./library/file/${photo.id}`);
   if (!response.ok) throw new Error("照片無法讀取，可能已移動。");
   const data = await response.blob();
-  return new File([data], photo.name, { type: data.type });
+  const file = new File([data], photo.name, { type: data.type });
+  libraryFileKeys.set(file, libraryPhotoKey(folder, photo));
+  return file;
 }
 
 function reloadLibraryPresets() {
@@ -422,7 +458,10 @@ $("library-directory").onchange = (event) => {
   event.target.value = "";
   setAlbum(title, photos);
 };
-$("library-filter").onchange = $("library-search").oninput = () => { album.page = 0; renderLibrary(); };
+$("library-unopened").onchange = $("library-filter").onchange = $("library-search").oninput = () => { album.page = 0; renderLibrary(); };
+window.addEventListener("storage", (event) => {
+  if (event.key?.startsWith(openedPhotoPrefix) && libraryDialog.open && !album.batch) renderLibrary();
+});
 $("library-preset").onchange = syncBatchControls;
 $("library-prev").onclick = () => { album.page--; renderLibrary(); };
 $("library-next").onclick = () => { album.page++; renderLibrary(); };
