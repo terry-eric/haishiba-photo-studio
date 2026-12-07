@@ -43,6 +43,18 @@ npm ci --prefix work/qingtone-ai
 
 自動分析優先使用同一張預覽及同一份語意分割結果。若已配置額外的主體模型，語意分割找不到可靠範圍時再使用它。批次匯出沿用已審閱的建議。
 
+## 批次裁切
+
+在「照片庫」勾選照片，將「批次處理」設為「只裁切 1:1（置中）」。可以先在同一個工作室分頁預覽第一張，再回到照片庫匯出選取的照片。
+
+用安裝版 CLI 一次裁切多張單張 JPG、PNG、WebP 或 AVIF。依照片方向置中裁切，以裁切後的原生尺寸匯出 JPG。新資料夾內含 `Photos.zip` 和 `Preview.jpg`，預覽的編號對應 ZIP 檔名開頭。從原始碼執行時，請使用裝有 Pillow 的 Python。
+
+```powershell
+HaishibaCli.cmd crop --ratio 1:1 --output-dir ".\square" ".\IMG_01.JPG" ".\IMG_02.JPG"
+```
+
+裁切在本機完成，不需要工作室分頁或 AI 模型。輸出需指定新資料夾，若中途失敗可以用同一路徑重試。要逐張移動主體位置時，可在工作室使用手動裁切。
+
 ## CLI 即時控制
 
 在啟動工作室的終端設定 `$env:PHOTO_STUDIO_CONTROL='1'`，再執行本機啟動指令。開啟 [可即時控制的工作室](http://localhost:4177/?live=1)，或在工作室按「連接 CLI」。請保留該分頁，指令會直接更新同一個畫面。
@@ -66,4 +78,4 @@ node "outputs/青調工作台/cli.mjs" status
 
 開著的工作室分頁會自動重連，重新整理後也會沿用同一個分頁的連線識別。CLI 會短暫等待尚未派送的指令，讓分頁有時間恢復連線。分頁關閉後，重新開啟即時工作室網址即可自動連線。
 
-Windows 安裝版內附 `HaishibaCli.cmd`，會使用已安裝的 Node.js 並連到工作室的 47197 連接埠。要從 CLI 掃描照片資料夾，可在啟動工作室前設定 `PHOTO_STUDIO_LIBRARY`。
+Windows 安裝版內附 `HaishibaCli.cmd`。即時預覽使用 [http://127.0.0.1:47197/?live=1](http://127.0.0.1:47197/?live=1)，預覽分頁與 CLI 都需要能連到工作室所在 Windows 的本機服務。若右側面板無法連到該本機服務，可在同一台 Windows 的瀏覽器開啟。要從 CLI 掃描照片資料夾，可在啟動工作室前設定 `PHOTO_STUDIO_LIBRARY`。

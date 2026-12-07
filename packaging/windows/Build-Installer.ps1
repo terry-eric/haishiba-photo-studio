@@ -54,7 +54,7 @@ foreach ($wheel in $wheels) {
 }
 
 $source = Join-Path $Repo 'outputs/青調工作台'
-$appFiles = @('ai-controls.js','cli.mjs','control-auth.mjs','control-server.mjs','crop-suggestion.js',
+$appFiles = @('ai-controls.js','cli.mjs','control-auth.mjs','control-server.mjs','crop-suggestion.js','crop_batch.py',
     'decode_raw.py','develop.js','index.html','library.css','library.js','live-control.js','LICENSE-CLIP.txt',
     'LICENSE-EmulsionPresets.txt','photo-library.mjs','raw-decode.mjs','raw-photo.js','render.js','scene-style.mjs',
     'segmentation.mjs','selection-workflow.js','server.mjs','studio.css','studio.js','THIRD_PARTY_NOTICES.md',

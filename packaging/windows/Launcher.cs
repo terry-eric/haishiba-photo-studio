@@ -8,7 +8,7 @@ using System.Windows.Forms;
 internal static class Launcher
 {
     private const string Title = "灰柴照片工作室";
-    private const string Url = "http://localhost:47197/";
+    private const string Url = "http://127.0.0.1:47197/";
     private const string MutexName = @"Local\HaishibaPhotoStudio-Desktop";
     private const string StopName = @"Local\HaishibaPhotoStudio-Stop";
 

@@ -30,12 +30,18 @@ export async function createLiveControl(port, json) {
       return json(response, sameOrigin ? 200 : 403, { enabled: sameOrigin });
     }
     if (route === "GET /control/events" && sameOrigin && uuid.test(session ?? "")) {
-      if (tabs.has(session) || tabs.size >= 8) return json(response, 409, { error: "已連線的工作室分頁過多。" });
+      const duplicate = tabs.has(session);
+      if (!duplicate && tabs.size >= 8) return json(response, 409, { error: "已連線的工作室分頁過多。" });
       response.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-store",
         "Cross-Origin-Resource-Policy": "same-origin",
-      }).flushHeaders();
+      });
+      if (duplicate) {
+        response.end("event: duplicate-session\ndata: {}\n\n");
+        return;
+      }
+      response.flushHeaders();
       const tab = { response, pending: null };
       tabs.set(session, tab);
       response.write("event: ready\ndata: {}\n\n");

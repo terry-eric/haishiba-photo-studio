@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { localControlToken } from "./control-auth.mjs";
@@ -15,12 +17,21 @@ const help = `灰柴照片工作室 CLI
                         從本機照片庫開啟一張未開啟的 RAW 再預覽
   apply [all|grade]     手動套用全部建議，或只套用調色
   disable               關閉已套用的 AI 調色
+  crop --ratio 1:1 --output-dir 資料夾 照片...
+                        本機批次置中裁切，產生 JPG ZIP 與預覽
 `;
 
 async function liveRequest(url, options, waitForSession) {
   const deadline = performance.now() + 2200;
   while (true) {
-    const response = await fetch(url, options);
+    let response;
+    try {
+      response = await fetch(url, options);
+    } catch (error) {
+      if (error.cause?.code === "ECONNREFUSED") throw new Error("無法連到本機工作室。請確認工作室已啟動，且預覽與 CLI 使用同一台電腦的本機連線。");
+      if (["EACCES", "EPERM"].includes(error.cause?.code)) throw new Error("目前執行環境不允許本機連線。即時控制需在能連到工作室的 Windows 環境使用。");
+      throw error;
+    }
     const result = await response.json();
     const unattached = result.error === "請先開啟工作室並啟用即時 CLI。" ||
       (waitForSession && result.error === "有多個工作室分頁，請指定 --session。");
@@ -37,12 +48,27 @@ async function liveRequest(url, options, waitForSession) {
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     port: { type: "string" }, session: { type: "string" }, ratio: { type: "string" },
-    photo: { type: "string" }, "next-raw": { type: "boolean" }, help: { type: "boolean" },
+    photo: { type: "string" }, "output-dir": { type: "string" }, "next-raw": { type: "boolean" }, help: { type: "boolean" },
   } });
   const [action, argument] = positionals;
   const port = Number(values.port ?? process.env.PHOTO_STUDIO_PORT ?? 4177);
   if (values.help || !action) console.log(help);
+  else if (action === "crop") {
+    const photos = positionals.slice(1);
+    if (!values.ratio || !values["output-dir"] || !photos.length || values.photo || values["next-raw"] || values.session || values.port) {
+      throw new Error("請指定 crop --ratio 1:1 --output-dir 新資料夾 照片...");
+    }
+    const script = fileURLToPath(new URL("./crop_batch.py", import.meta.url));
+    const python = process.env.PHOTO_STUDIO_PYTHON || "python";
+    const result = spawnSync(python, ["-X", "utf8", script, "--ratio", values.ratio, "--output-dir", values["output-dir"], "--", ...photos], {
+      stdio: "inherit", windowsHide: true,
+    });
+    if (result.error?.code === "ENOENT") throw new Error("找不到 Python，請使用安裝版 CLI 或設定 PHOTO_STUDIO_PYTHON。");
+    if (result.error) throw result.error;
+    process.exitCode = result.status ?? 1;
+  }
   else {
+    if (values["output-dir"]) throw new Error("--output-dir 只能用於 crop。");
     const started = performance.now();
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("連接埠無效。");
     if (action === "review" && (!values.ratio || (values.photo && !/^[0-9a-f]{24}$/.test(values.photo)))) {
@@ -52,7 +78,7 @@ try {
       throw new Error("只有 review 可使用 --next-raw，且不能同時指定 --photo。");
     }
     const token = await localControlToken(port).catch((error) => {
-      if (error.code === "ENOENT") throw new Error("請先以 PHOTO_STUDIO_CONTROL=1 啟動工作室。");
+      if (error.code === "ENOENT") throw new Error("目前執行環境找不到工作室 CLI 連線。請在工作室所在的 Windows 環境啟動 CLI。只裁切可直接用 crop。");
       throw error;
     });
     const base = `http://127.0.0.1:${port}`;

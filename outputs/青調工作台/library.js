@@ -49,12 +49,13 @@ function syncBatchControls() {
   const count = album.selected.size;
   const mode = $("library-preset").value;
   const smart = mode === "smart-raw";
+  const square = mode === "crop-square";
   $("library-selected").textContent = `已選 ${count} 張`;
   $("library-clear").disabled = busy || !count;
   $("library-preview").disabled = busy || album.loading || !count;
-  $("library-preview").textContent = smart ? "分析 AI 建議" : "預覽預設";
+  $("library-preview").textContent = smart ? "分析 AI 建議" : square ? "預覽第一張" : "預覽預設";
   $("library-export").disabled = busy || album.loading || !count || (smart && !reviewedBatchReady());
-  $("library-export").textContent = smart ? "套用 AI 建議並匯出" : "批次匯出";
+  $("library-export").textContent = smart ? "套用 AI 建議並匯出" : square ? "裁切並匯出 1:1" : "批次匯出";
   $("library-browse").disabled = busy || album.loading;
   $("library-known").disabled = busy || album.loading;
   $("library-check-page").disabled = busy || !album.pageItems.length;
@@ -200,6 +201,7 @@ function reloadLibraryPresets() {
   const value = select.value;
   const entries = [
     ["neutral", "標準"], ["smart-raw", "AI 智慧選風格"],
+    ["crop-square", "只裁切 1:1（置中）"],
     ["current", "目前的全圖調整"],
     ...Object.entries(DEVELOP_PRESETS).map(([key, preset]) => [key, preset.name]),
     ...savedPresets.map((preset, index) => [`custom-${index}`, preset.name]),
@@ -218,6 +220,14 @@ function selectedPreset() {
   return { name: select.selectedOptions[0]?.textContent || "標準", develop, mode: value };
 }
 
+function centeredSquareCrop(source) {
+  const { width, height } = source;
+  const size = Math.min(width, height);
+  const left = Math.floor((width - size) / 2);
+  const top = Math.floor((height - size) / 2);
+  return [left / width, top / height, (left + size) / width, (top + size) / height];
+}
+
 async function openLibraryPhoto(photo, preset = null) {
   if (album.loading || album.batch) return;
   album.loading = true;
@@ -230,6 +240,13 @@ async function openLibraryPhoto(photo, preset = null) {
     if (preset?.suggestion) {
       libraryDialog.close();
       showPhotoSuggestion(preset.suggestion);
+    } else if (preset?.mode === "crop-square") {
+      libraryDialog.close();
+      changePanel("crop");
+      $("crop-ratio").value = "1";
+      state.cropDraft = centeredSquareCrop(state.source);
+      setCropView("after");
+      setStatus("置中裁切預覽 · 批次匯出會對所有選取照片套用相同規則。");
     } else if (preset) {
       editImage(() => { state.global = preset.develop; }, `已預覽「${preset.name}」預設。`);
     }
@@ -385,7 +402,8 @@ async function runLibraryBatch() {
         source = await decodePhotoSource(await libraryPhotoFile(photo));
         const applied = plan?.suggestion ?? { develop: preset.develop, regions: [] };
         const masks = applied.regions.map((region, index) => gradeMask(region, index + 1));
-        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format, crop: applied.composition?.crop });
+        const crop = preset.mode === "crop-square" ? centeredSquareCrop(source) : applied.composition?.crop;
+        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format, crop });
         exports.push({ filename: uniqueOutput(photo, ext, names), blob });
         if (applied.styleName) styles.push({ photo, sceneName: applied.sceneName, styleName: applied.styleName });
       } catch (error) {
