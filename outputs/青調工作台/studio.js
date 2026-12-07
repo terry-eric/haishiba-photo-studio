@@ -243,6 +243,33 @@ for (const [index, key, label] of [[0, "hue", "色段色相"], [1, "saturation",
   });
 }
 
+function hasColorAdjustments() {
+  const { values, curves, hsl } = activeDevelop();
+  return Object.values(values).some((value) => value !== 0) ||
+    curves.some((curve) => curve.some((value, index) => value !== CURVE_DEFAULT[index])) ||
+    hsl.some((band) => band.some((value) => value !== 0)) ||
+    visibleMasks().some((mask) => mask.enabled && mask.opacity > 0 &&
+      Object.values(mask.adjustments).some((value) => value !== 0) &&
+      [mask, ...mask.extra].some((part) => part.region || part.ai ||
+        (part.type === "brush" && part.strokes.length) || (part.type === "color" && part.color)));
+}
+
+function syncComparison() {
+  const canCompare = Boolean(state.source && (state.workflowPreview || hasColorAdjustments()));
+  const showingMask = state.compareMask || (state.overlay && state.panel === "masks" && activeMask());
+  if (state.view === 2 && !canCompare && !showingMask) state.view = 1;
+  for (const control of document.querySelectorAll("[data-view]")) {
+    const view = Number(control.dataset.view);
+    control.disabled = !state.source || (view === 2 && !canCompare);
+    control.setAttribute("aria-pressed", view === state.view);
+    if (view === 2) control.title = state.source && !canCompare ? "這張照片尚無可比對的調色" : "";
+  }
+  $("split-control").hidden = state.view !== 2;
+  $("split-line").hidden = state.view !== 2;
+  $("split-position").value = state.split * 100;
+  $("split-line").style.left = `${state.split * 100}%`;
+}
+
 function syncUI() {
   const mask = activeMask();
   const component = activeComponent(mask);
@@ -260,14 +287,7 @@ function syncUI() {
   $("project-save").disabled = !state.file || state.busy;
   $("settings").hidden = !mask;
   $("adjustments").hidden = !mask;
-  for (const control of document.querySelectorAll("[data-view]")) {
-    control.disabled = !state.source;
-    control.setAttribute("aria-pressed", Number(control.dataset.view) === state.view);
-  }
-  $("split-control").hidden = state.view !== 2;
-  $("split-line").hidden = state.view !== 2;
-  $("split-position").value = state.split * 100;
-  $("split-line").style.left = `${state.split * 100}%`;
+  syncComparison();
   syncNavigation();
   if (component) {
     $("brush").hidden = component.type !== "brush";
@@ -398,6 +418,7 @@ function requestDraw() {
   if (!state.source || state.animation) return;
   state.animation = requestAnimationFrame(() => {
     state.animation = 0;
+    syncComparison();
     const analysis = state.workflowPreview;
     state.renderer.draw(analysis?.masks ?? visibleMasks(), {
       mode: state.view, split: state.split,
@@ -582,7 +603,10 @@ async function openPhoto(file, demo = false, project = null) {
     state.cropMove = false;
     $("crop-ratio").value = "free";
     clearCropSuggestion();
-    selectPhotoComparison(true);
+    state.view = 1;
+    state.compareMask = false;
+    state.pick = false;
+    state.split = 0.5;
     state.overlay = $("overlay").checked = false;
     if (demo) {
       const mask = makeMask("青池冰面");
@@ -594,6 +618,7 @@ async function openPhoto(file, demo = false, project = null) {
       state.active = mask.id;
     }
     if (project) restoreProjectEdits(project);
+    if (hasColorAdjustments()) selectPhotoComparison();
     $("filename").textContent = state.name;
     $("dimensions").textContent = `${state.source.width} × ${state.source.height} px`;
     $("drop-prompt").hidden = true;
@@ -973,7 +998,7 @@ stage.ondrop = (event) => {
   event.preventDefault();
   stage.classList.remove("dragging");
   const files = event.dataTransfer.files;
-  if (files.length > 1 && openDroppedPhotos(files)) return;
+  if (openDroppedPhotos(files)) return;
   openPhoto(files[0]);
 };
 document.addEventListener("keydown", (event) => {

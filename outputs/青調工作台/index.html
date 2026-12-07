@@ -10,13 +10,13 @@
   <script src="./develop.js?v=light-source" defer></script>
   <script src="./raw-photo.js" defer></script>
   <script src="./render.js?v=light-source" defer></script>
-  <script src="./studio.js?v=light-source" defer></script>
+  <script src="./studio.js?v=project-compare" defer></script>
   <script src="./ai-controls.js?v=mountain-feather" defer></script>
   <script src="./crop-suggestion.js" defer></script>
-  <script src="./workspace-controls.js?v=move-crop" defer></script>
+  <script src="./workspace-controls.js?v=project-compare" defer></script>
   <script src="./selection-workflow.js" defer></script>
   <script src="./zip.js" defer></script>
-  <script src="./library.js?v=smart-mixed" defer></script>
+  <script src="./library.js?v=photo-projects" defer></script>
   <script src="./live-control.js" defer></script>
 </head>
 <body>
@@ -319,7 +319,7 @@
         <input type="file" id="library-directory" webkitdirectory multiple hidden>
         <label class="library-search"><span class="visually-hidden">搜尋檔名</span><input type="search" id="library-search" placeholder="搜尋檔名"></label>
         <select id="library-filter" aria-label="檔案類型">
-          <option value="raw">RAW</option><option value="all">全部照片</option><option value="image">JPG、PNG 等</option>
+          <option value="raw">RAW</option><option value="all">全部照片與編輯檔</option><option value="image">圖片與編輯檔</option>
         </select>
         <label class="help"><input type="checkbox" id="library-unopened"> 只看未開啟</label>
       </div>
