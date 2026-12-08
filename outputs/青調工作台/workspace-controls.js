@@ -792,8 +792,8 @@ async function saveProject() {
   }
 }
 
-async function openProject(file) {
-  if (!file || state.busy) return;
+async function openProject(file, photoKey = null) {
+  if (!file || state.busy) return false;
   try {
     if (file.size > 250_000_000) throw new Error("編輯檔過大。");
     const project = JSON.parse(await file.text());
@@ -809,9 +809,12 @@ async function openProject(file) {
     }
     const pixels = Uint8Array.fromBase64 ? Uint8Array.fromBase64(encoded[2]) : Uint8Array.from(atob(encoded[2]), (c) => c.charCodeAt(0));
     const name = filename.trim() || "灰柴照片.jpg";
-    await openPhoto(new File([pixels], name, { type }), false, project);
+    const source = new File([pixels], name, { type });
+    if (photoKey) libraryFileKeys.set(source, photoKey);
+    return await openPhoto(source, false, project);
   } catch (error) {
     setStatus(`無法開啟編輯檔：${error.message}`);
+    return false;
   }
 }
 

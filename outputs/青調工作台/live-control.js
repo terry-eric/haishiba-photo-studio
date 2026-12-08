@@ -137,6 +137,13 @@ function connectLiveStream() {
     liveDelay = 250;
     showLiveStatus("CLI 已連線", true);
   });
+  events.addEventListener("duplicate-session", () => {
+    if (events !== liveEvents) return;
+    closeLiveStream();
+    liveSession = crypto.randomUUID();
+    try { sessionStorage.setItem(LIVE_SESSION_KEY, liveSession); } catch { /* Retain the current ID in memory. */ }
+    connectLiveStream();
+  });
   events.onerror = () => {
     if (events !== liveEvents) return;
     closeLiveStream();
@@ -180,6 +187,7 @@ liveConnect.onclick = () => {
 };
 
 window.addEventListener("online", connectWhenAvailable);
+window.addEventListener("pagehide", closeLiveStream);
 window.addEventListener("pageshow", ({ persisted }) => {
   if (persisted && !liveCommand) closeLiveStream();
   connectWhenAvailable();

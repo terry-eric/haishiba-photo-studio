@@ -3,6 +3,7 @@
 const libraryDialog = $("library");
 const PAGE_SIZE = 24;
 const photoSuffix = /\.(avif|jpe?g|png|webp)$/i;
+const projectSuffix = /\.qingtone$/i;
 const openedPhotoPrefix = "qingtone.opened-photo.v1:";
 const openedThisTab = new Set();
 const libraryFileKeys = new WeakMap();
@@ -21,7 +22,8 @@ function localPhotoKey(file) {
 }
 
 function libraryPhotoKey(folder, photo) {
-  return photo.file ? localPhotoKey(photo.file) : JSON.stringify(["library", folder, photo.id]);
+  const file = photo.file ?? photo.project;
+  return file ? localPhotoKey(file) : JSON.stringify(["library", folder, photo.id]);
 }
 
 function hasOpenedPhoto(folder, photo) {
@@ -49,16 +51,17 @@ function syncBatchControls() {
   const count = album.selected.size;
   const mode = $("library-preset").value;
   const smart = mode === "smart-raw";
+  const square = mode === "crop-square";
   $("library-selected").textContent = `已選 ${count} 張`;
   $("library-clear").disabled = busy || !count;
   $("library-preview").disabled = busy || album.loading || !count;
-  $("library-preview").textContent = smart ? "分析 AI 建議" : "預覽預設";
+  $("library-preview").textContent = smart ? "分析 AI 建議" : square ? "預覽第一張" : "預覽預設";
   $("library-export").disabled = busy || album.loading || !count || (smart && !reviewedBatchReady());
-  $("library-export").textContent = smart ? "套用 AI 建議並匯出" : "批次匯出";
+  $("library-export").textContent = smart ? "套用 AI 建議並匯出" : square ? "裁切並匯出 1:1" : "批次匯出";
   $("library-browse").disabled = busy || album.loading;
   $("library-known").disabled = busy || album.loading;
-  $("library-check-page").disabled = busy || !album.pageItems.length;
-  $("library-check-results").disabled = busy || !album.matches.some(({ id }) => !album.selected.has(id));
+  $("library-check-page").disabled = busy || !album.pageItems.some((photo) => !photo.projectOnly);
+  $("library-check-results").disabled = busy || !album.matches.some(({ id, projectOnly }) => !projectOnly && !album.selected.has(id));
   $("library-preset").disabled = busy;
   $("library-format").disabled = busy;
   $("library-stop").hidden = !busy;
@@ -82,9 +85,9 @@ function cardFor(photo) {
   const thumb = document.createElement("span");
   thumb.className = "library-thumb";
   const fallback = document.createElement("span");
-  fallback.textContent = photo.raw ? "RAW" : photo.name.split(".").at(-1).toUpperCase();
+  fallback.textContent = photo.projectOnly ? "編輯檔" : photo.raw ? "RAW" : photo.name.split(".").at(-1).toUpperCase();
   thumb.append(fallback);
-  if (!photo.file || !photo.raw) {
+  if (!photo.projectOnly && (!photo.file || !photo.raw)) {
     const image = document.createElement("img");
     image.alt = "";
     image.loading = "lazy";
@@ -100,24 +103,28 @@ function cardFor(photo) {
     }
     thumb.append(image);
   }
-  const check = document.createElement("input");
-  check.type = "checkbox";
-  check.checked = album.selected.has(photo.id);
-  check.setAttribute("aria-label", `選取 ${photo.relativePath}`);
-  check.onchange = () => {
-    if (check.checked) album.selected.add(photo.id);
-    else album.selected.delete(photo.id);
-    syncBatchControls();
-  };
-  thumb.append(check);
+  if (!photo.projectOnly) {
+    const check = document.createElement("input");
+    check.type = "checkbox";
+    check.checked = album.selected.has(photo.id);
+    check.setAttribute("aria-label", `選取 ${photo.relativePath}`);
+    check.onchange = () => {
+      if (check.checked) album.selected.add(photo.id);
+      else album.selected.delete(photo.id);
+      syncBatchControls();
+    };
+    thumb.append(check);
+  }
   const bottom = document.createElement("span");
   bottom.className = "library-card-bottom";
   const name = document.createElement("strong");
   name.textContent = photo.name;
   name.title = photo.relativePath;
   const opened = hasOpenedPhoto(album.title, photo);
-  const open = button(opened ? "再開啟" : "開啟", () => openLibraryPhoto(photo), `開啟 ${photo.relativePath}`);
-  if (opened) open.title = "這張照片已開啟過";
+  const action = photo.project ? "開專案" : opened ? "再開啟" : "開啟";
+  const open = button(action, () => openLibraryPhoto(photo), `${action} ${photo.relativePath}`);
+  if (photo.project) open.title = "開啟原圖、裁切、調色及遮色片";
+  else if (opened) open.title = "這張照片已開啟過";
   bottom.append(name, open);
   label.append(thumb);
   card.append(label, bottom);
@@ -158,10 +165,11 @@ function setAlbum(title, items) {
   album.plans.clear();
   $("library-progress").hidden = true;
   $("library-search").value = "";
-  $("library-filter").value = album.items.some((photo) => photo.raw) ? "raw" : "all";
+  $("library-filter").value = album.items.some((photo) => photo.raw) && !album.items.some((photo) => photo.project) ? "raw" : "all";
   $("library-errors").hidden = true;
   $("library-styles").hidden = true;
-  setLibraryStatus(album.items.length ? "勾選照片後即可套用預設並批次匯出。" : "資料夾內沒有支援的照片格式。");
+  setLibraryStatus(album.items.some((photo) => photo.project) ? "按「開專案」可以繼續調整原色、裁切與遮色片。" :
+    album.items.length ? "勾選照片後即可套用預設並批次匯出。" : "資料夾內沒有支援的照片格式。");
   renderLibrary();
 }
 
@@ -200,6 +208,7 @@ function reloadLibraryPresets() {
   const value = select.value;
   const entries = [
     ["neutral", "標準"], ["smart-raw", "AI 智慧選風格"],
+    ["crop-square", "只裁切 1:1（置中）"],
     ["current", "目前的全圖調整"],
     ...Object.entries(DEVELOP_PRESETS).map(([key, preset]) => [key, preset.name]),
     ...savedPresets.map((preset, index) => [`custom-${index}`, preset.name]),
@@ -218,20 +227,37 @@ function selectedPreset() {
   return { name: select.selectedOptions[0]?.textContent || "標準", develop, mode: value };
 }
 
+function centeredSquareCrop(source) {
+  const { width, height } = source;
+  const size = Math.min(width, height);
+  const left = Math.floor((width - size) / 2);
+  const top = Math.floor((height - size) / 2);
+  return [left / width, top / height, (left + size) / width, (top + size) / height];
+}
+
 async function openLibraryPhoto(photo, preset = null) {
   if (album.loading || album.batch) return;
   album.loading = true;
   syncBatchControls();
   setLibraryStatus(`正在開啟 ${photo.name}…`);
   try {
-    const file = await libraryPhotoFile(photo);
-    const opened = await openPhoto(file);
+    const opened = photo.project && !preset ? await openProject(photo.project, libraryPhotoKey(album.title, photo)) :
+      await openPhoto(await libraryPhotoFile(photo));
     if (!opened) throw new Error($("status").textContent);
     if (preset?.suggestion) {
       libraryDialog.close();
       showPhotoSuggestion(preset.suggestion);
+    } else if (preset?.mode === "crop-square") {
+      libraryDialog.close();
+      changePanel("crop");
+      $("crop-ratio").value = "1";
+      state.cropDraft = centeredSquareCrop(state.source);
+      setCropView("after");
+      setStatus("置中裁切預覽 · 批次匯出會對所有選取照片套用相同規則。");
     } else if (preset) {
       editImage(() => { state.global = preset.develop; }, `已預覽「${preset.name}」預設。`);
+    } else if (!photo.project && !photo.raw) {
+      setStatus("已開啟圖片。若要查看先前的調色與遮色片，請開啟對應的 .qingtone 編輯檔。");
     }
     setLibraryStatus("");
     if (libraryDialog.open) libraryDialog.close();
@@ -385,7 +411,8 @@ async function runLibraryBatch() {
         source = await decodePhotoSource(await libraryPhotoFile(photo));
         const applied = plan?.suggestion ?? { develop: preset.develop, regions: [] };
         const masks = applied.regions.map((region, index) => gradeMask(region, index + 1));
-        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format, crop: applied.composition?.crop });
+        const crop = preset.mode === "crop-square" ? centeredSquareCrop(source) : applied.composition?.crop;
+        const { blob } = await renderPhotoBlob(source, { global: applied.develop, masks, format, crop });
         exports.push({ filename: uniqueOutput(photo, ext, names), blob });
         if (applied.styleName) styles.push({ photo, sceneName: applied.sceneName, styleName: applied.styleName });
       } catch (error) {
@@ -425,26 +452,70 @@ libraryDialog.addEventListener("cancel", (event) => { if (album.batch) event.pre
 $("library-known").onclick = openKnownAlbum;
 $("library-browse").onclick = () => $("library-directory").click();
 
+function localEntryPath(relativePath) {
+  const parts = relativePath.replaceAll("\\", "/").toLowerCase().split("/");
+  const stem = parts.pop().replace(/\.[^.]+$/, "");
+  return { folder: parts.join("/"), stem };
+}
+
 function localPhotos(files) {
-  const photos = [];
+  const photos = [], projects = [];
   for (const [index, file] of Array.from(files).entries()) {
     const raw = isRawName(file.name);
-    if (raw || photoSuffix.test(file.name)) {
-      photos.push({ id: `file-${index}`, name: file.name, relativePath: file.webkitRelativePath || file.name, raw, file });
+    const entry = { id: `file-${index}`, name: file.name, relativePath: file.webkitRelativePath || file.name };
+    if (projectSuffix.test(file.name)) {
+      projects.push({ ...entry, project: file, projectOnly: true });
+    } else if (raw || photoSuffix.test(file.name)) {
+      photos.push({ ...entry, raw, file });
     }
   }
-  return photos;
+  const pairedProjects = new Set();
+  const pair = (photoFolder) => {
+    const candidates = new Map();
+    for (const photo of photos) {
+      if (photo.raw || photo.project) continue;
+      const { folder, stem } = localEntryPath(photo.relativePath);
+      const key = `${folder}/${stem}`;
+      if (!candidates.has(key)) candidates.set(key, []);
+      candidates.get(key).push(photo);
+    }
+    const matches = new Map();
+    for (const project of projects) {
+      if (pairedProjects.has(project)) continue;
+      const { folder, stem } = localEntryPath(project.relativePath);
+      const target = photoFolder(folder);
+      if (target === null) continue;
+      const [photo, second] = candidates.get(`${target}/${stem}`) ?? [];
+      if (!photo || second) continue;
+      if (!matches.has(photo)) matches.set(photo, []);
+      matches.get(photo).push(project);
+    }
+    for (const [photo, [project, second]] of matches) {
+      if (second) continue;
+      photo.project = project.project;
+      pairedProjects.add(project);
+    }
+  };
+  pair((folder) => folder);
+  pair((folder) => /(^|\/)projects$/.test(folder) ? folder.replace(/projects$/, "jpg") : null);
+  return [...photos, ...projects.filter((project) => !pairedProjects.has(project))];
 }
 
 function openDroppedPhotos(files) {
   const photos = localPhotos(files);
-  if (photos.length < 2 || album.loading || album.batch || state.busy) return false;
+  if (!photos.length || album.loading || album.batch || state.busy) return false;
+  if (photos.length === 1 && photos[0].project) {
+    const [photo] = photos;
+    openProject(photo.project, libraryPhotoKey("", photo));
+    return true;
+  }
+  if (photos.length < 2) return false;
   reloadLibraryPresets();
   const allRaw = photos.every(({ raw }) => raw);
   $("library-preset").value = allRaw ? "smart-raw" : "neutral";
   setAlbum("拖入的照片", photos);
   if (!allRaw) $("library-filter").value = "all";
-  for (const { id } of photos) album.selected.add(id);
+  for (const { id, projectOnly } of photos) if (!projectOnly) album.selected.add(id);
   renderLibrary();
   if (!libraryDialog.open) libraryDialog.showModal();
   return true;
@@ -466,11 +537,11 @@ $("library-preset").onchange = syncBatchControls;
 $("library-prev").onclick = () => { album.page--; renderLibrary(); };
 $("library-next").onclick = () => { album.page++; renderLibrary(); };
 $("library-check-page").onclick = () => {
-  for (const photo of album.pageItems) album.selected.add(photo.id);
+  for (const photo of album.pageItems) if (!photo.projectOnly) album.selected.add(photo.id);
   renderLibrary();
 };
 $("library-check-results").onclick = () => {
-  for (const photo of album.matches) album.selected.add(photo.id);
+  for (const photo of album.matches) if (!photo.projectOnly) album.selected.add(photo.id);
   renderLibrary();
 };
 $("library-clear").onclick = () => { album.selected.clear(); renderLibrary(); };
