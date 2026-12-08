@@ -17,8 +17,8 @@ const help = `灰柴照片工作室 CLI
                         從本機照片庫開啟一張未開啟的 RAW 再預覽
   apply [all|grade]     手動套用全部建議，或只套用調色
   disable               關閉已套用的 AI 調色
-  crop --ratio 1:1 --output-dir 資料夾 照片...
-                        本機批次置中裁切，產生 JPG ZIP 與預覽
+  crop --ratio 1:1 --output-dir 資料夾 [--format png|jpeg] 照片...
+                        本機批次置中裁切，預設產生無壓縮 PNG ZIP 與預覽
 `;
 
 async function liveRequest(url, options, waitForSession) {
@@ -48,7 +48,7 @@ async function liveRequest(url, options, waitForSession) {
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
     port: { type: "string" }, session: { type: "string" }, ratio: { type: "string" },
-    photo: { type: "string" }, "output-dir": { type: "string" }, "next-raw": { type: "boolean" }, help: { type: "boolean" },
+    photo: { type: "string" }, "output-dir": { type: "string" }, "next-raw": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean" },
   } });
   const [action, argument] = positionals;
   const port = Number(values.port ?? process.env.PHOTO_STUDIO_PORT ?? 4177);
@@ -60,7 +60,8 @@ try {
     }
     const script = fileURLToPath(new URL("./crop_batch.py", import.meta.url));
     const python = process.env.PHOTO_STUDIO_PYTHON || "python";
-    const result = spawnSync(python, ["-X", "utf8", script, "--ratio", values.ratio, "--output-dir", values["output-dir"], "--", ...photos], {
+    const formatArgs = values.format === undefined ? [] : ["--format", values.format];
+    const result = spawnSync(python, ["-X", "utf8", script, "--ratio", values.ratio, "--output-dir", values["output-dir"], ...formatArgs, "--", ...photos], {
       stdio: "inherit", windowsHide: true,
     });
     if (result.error?.code === "ENOENT") throw new Error("找不到 Python，請使用安裝版 CLI 或設定 PHOTO_STUDIO_PYTHON。");
@@ -69,6 +70,7 @@ try {
   }
   else {
     if (values["output-dir"]) throw new Error("--output-dir 只能用於 crop。");
+    if (values.format !== undefined) throw new Error("--format 只能用於 crop。");
     const started = performance.now();
     if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("連接埠無效。");
     if (action === "review" && (!values.ratio || (values.photo && !/^[0-9a-f]{24}$/.test(values.photo)))) {

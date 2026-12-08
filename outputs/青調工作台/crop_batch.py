@@ -23,7 +23,7 @@ def ratio_argument(text):
     return width // divisor, height // divisor
 
 
-def prepare_photo(path, ratio):
+def prepare_photo(path, ratio, *, preserve_alpha=False):
     with Image.open(path) as source:
         # Some cameras store a secondary image in an otherwise normal .JPG.
         # Match the browser by cropping the primary image in these files.
@@ -40,7 +40,7 @@ def prepare_photo(path, ratio):
             left, top = (width - crop_width) // 2, (height - crop_height) // 2
             crop = photo.crop((left, top, left + crop_width, top + crop_height))
 
-    # Work in sRGB so every JPEG and its matching preview use the same colors.
+    # Work in sRGB so every export and its matching preview use the same colors.
     profile = crop.info.get("icc_profile")
     alpha = crop.convert("RGBA").getchannel("A") if "A" in crop.getbands() or "transparency" in crop.info else None
     if profile:
@@ -48,8 +48,11 @@ def prepare_photo(path, ratio):
         rgb = ImageCms.profileToProfile(color, io.BytesIO(profile), "sRGB", outputMode="RGB")
     else:
         rgb = crop.convert("RGB")
-    if alpha:
-        rgb = Image.composite(rgb, Image.new("RGB", rgb.size, "white"), alpha)
+    if alpha is not None:
+        if preserve_alpha:
+            rgb.putalpha(alpha)
+        else:
+            rgb = Image.composite(rgb, Image.new("RGB", rgb.size, "white"), alpha)
     return rgb
 
 
@@ -66,7 +69,7 @@ def review_sheet(photos, output):
     sheet.save(output, quality=90)
 
 
-def export_batch(files, output, ratio):
+def export_batch(files, output, ratio, image_format="png"):
     if output.exists() or output.is_symlink():
         raise ValueError(f"輸出資料夾已存在：{output}")
     if not output.parent.is_dir():
@@ -84,12 +87,21 @@ def export_batch(files, output, ratio):
         with ZipFile(directory / "Photos.zip", "w", compression=ZIP_STORED) as archive:
             for number, path in enumerate(sources, 1):
                 try:
-                    photo = prepare_photo(path, ratio)
-                    filename = f"{number:02d}-{path.stem}.jpg"
+                    png = image_format == "png"
+                    photo = prepare_photo(path, ratio, preserve_alpha=png)
+                    suffix = "png" if png else "jpg"
+                    filename = f"{number:02d}-{path.stem}.{suffix}"
                     with archive.open(filename, "w") as entry:
-                        photo.save(entry, format="JPEG", quality=95, icc_profile=srgb)
+                        if png:
+                            photo.save(entry, format="PNG", compress_level=0, icc_profile=srgb)
+                        else:
+                            photo.save(entry, format="JPEG", quality=95, icc_profile=srgb)
                     entries.append({"source": str(path), "file": filename, "width": photo.width, "height": photo.height})
                     photo.thumbnail((260, 260), Image.Resampling.LANCZOS)
+                    if photo.mode == "RGBA":
+                        backdrop = Image.new("RGB", photo.size, "white")
+                        backdrop.paste(photo, mask=photo.getchannel("A"))
+                        photo = backdrop
                     page.append((number, photo))
                 except (OSError, ValueError, ImageCms.PyCMSError, Image.DecompressionBombError) as error:
                     raise ValueError(f"{path.name}：{error}") from error
@@ -109,10 +121,11 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ratio", type=ratio_argument, required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--format", choices=("png", "jpeg"), default="png")
     parser.add_argument("files", nargs="+", type=Path)
     arguments = parser.parse_args()
     try:
-        result = export_batch(arguments.files, arguments.output_dir.absolute(), arguments.ratio)
+        result = export_batch(arguments.files, arguments.output_dir.absolute(), arguments.ratio, arguments.format)
         print(json.dumps(result, ensure_ascii=False, indent=2))
     except (OSError, ValueError) as error:
         print(error, file=sys.stderr)

@@ -439,8 +439,60 @@ class PhotoRenderer {
   }
 }
 
+function pngChunk(name, bytes) {
+  const typeAndData = new Uint8Array(bytes.length + 4);
+  typeAndData.set(new TextEncoder().encode(name));
+  typeAndData.set(bytes, 4);
+  const length = new DataView(new ArrayBuffer(4));
+  const checksum = new DataView(new ArrayBuffer(4));
+  length.setUint32(0, bytes.length);
+  checksum.setUint32(0, crc32(typeAndData));
+  return [length.buffer, typeAndData, checksum.buffer];
+}
+
+function storePngPixels(pixels, width, height) {
+  const header = new DataView(new ArrayBuffer(13));
+  header.setUint32(0, width);
+  header.setUint32(4, height);
+  header.setUint8(8, 8);
+  header.setUint8(9, 6); // RGBA
+
+  const rowBytes = width * 4;
+  const rows = new Uint8Array((rowBytes + 1) * height);
+  for (let row = 0; row < height; row++) {
+    const start = (height - row - 1) * rowBytes;
+    rows.set(pixels.subarray(start, start + rowBytes), row * (rowBytes + 1) + 1);
+  }
+  // PNG uses a zlib envelope even when the DEFLATE blocks are stored as-is.
+  const blockSize = 65535;
+  const stream = new Uint8Array(rows.length + 5 * Math.ceil(rows.length / blockSize) + 6);
+  const view = new DataView(stream.buffer);
+  stream.set([0x78, 0x01]);
+  let offset = 2;
+  let a = 1, b = 0;
+  for (let start = 0; start < rows.length; start += blockSize) {
+    const end = Math.min(rows.length, start + blockSize);
+    const size = end - start;
+    stream[offset] = end === rows.length ? 1 : 0;
+    view.setUint16(offset + 1, size, true);
+    view.setUint16(offset + 3, size ^ 0xffff, true);
+    stream.set(rows.subarray(start, end), offset + 5);
+    offset += size + 5;
+    for (let i = start; i < end; i++) {
+      a += rows[i];
+      if (a >= 65521) a -= 65521;
+      b += a;
+      if (b >= 65521) b -= 65521;
+    }
+  }
+  view.setUint32(offset, (b << 16) | a);
+  return new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]),
+    ...pngChunk("IHDR", new Uint8Array(header.buffer)), ...pngChunk("sRGB", new Uint8Array([0])),
+    ...pngChunk("IDAT", stream), ...pngChunk("IEND", new Uint8Array())], { type: "image/png" });
+}
+
 async function renderPhotoBlob(source, options = {}) {
-  const { masks = [], rotation = 0, crop = FULL_CROP, global = freshDevelop(), format = "jpeg" } = options;
+  const { masks = [], rotation = 0, crop = FULL_CROP, global = freshDevelop(), format = "png" } = options;
   const size = outputSize(source, rotation, crop);
   const canvas = document.createElement("canvas");
   const renderer = new PhotoRenderer(canvas, format === "png");
@@ -450,12 +502,21 @@ async function renderPhotoBlob(source, options = {}) {
     }
     canvas.width = size.width;
     canvas.height = size.height;
+    if (renderer.gl.drawingBufferWidth !== size.width || renderer.gl.drawingBufferHeight !== size.height) {
+      throw new Error("這台裝置無法以完整尺寸匯出照片。");
+    }
     renderer.setSource(source);
     renderer.draw(masks, { rotation, crop, global });
-    const blob = await new Promise((resolve) => canvas.toBlob(resolve, `image/${format}`, 0.95));
-    if (!blob?.size) throw new Error("瀏覽器沒有完成影像編碼。");
-    const renderedSize = { width: renderer.gl.drawingBufferWidth, height: renderer.gl.drawingBufferHeight };
-    return { blob, size: renderedSize };
+    if (format === "png") {
+      const { gl } = renderer;
+      const pixels = new Uint8Array(size.width * size.height * 4);
+      gl.readPixels(0, 0, size.width, size.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      if (gl.getError() !== gl.NO_ERROR) throw new Error("瀏覽器無法讀取完整尺寸的匯出畫面。");
+      return { blob: storePngPixels(pixels, size.width, size.height), size };
+    }
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.95));
+    if (!blob?.size || blob.type !== "image/jpeg") throw new Error("瀏覽器沒有完成 JPG 編碼。");
+    return { blob, size };
   } finally {
     renderer.dispose();
   }

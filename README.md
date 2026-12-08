@@ -49,7 +49,7 @@ npm ci --prefix work/qingtone-ai
 
 在「照片庫」勾選照片，將「批次處理」設為「只裁切 1:1（置中）」。可以先在同一個工作室分頁預覽第一張，再回到照片庫匯出選取的照片。
 
-用安裝版 CLI 一次裁切多張單張 JPG、PNG、WebP 或 AVIF。依照片方向置中裁切，以裁切後的原生尺寸匯出 JPG。新資料夾內含 `Photos.zip` 和 `Preview.jpg`，預覽的編號對應 ZIP 檔名開頭。從原始碼執行時，請使用裝有 Pillow 的 Python。
+工作室單張與批次匯出預設使用未壓縮的 PNG，保留裁切後的原生像素尺寸。用安裝版 CLI 也可一次裁切多張單張 JPG、PNG、WebP 或 AVIF，預設以原生尺寸輸出 PNG。需要 JPG 時可選 `--format jpeg`。新資料夾內含 `Photos.zip` 和 `Preview.jpg`，預覽的編號對應 ZIP 檔名開頭。從原始碼執行時，請使用裝有 Pillow 的 Python。
 
 ```powershell
 HaishibaCli.cmd crop --ratio 1:1 --output-dir ".\square" ".\IMG_01.JPG" ".\IMG_02.JPG"
