@@ -7,10 +7,10 @@ using System.Windows.Forms;
 
 internal static class Launcher
 {
-    private const string Title = "灰柴照片工作室";
-    private const string Url = "http://127.0.0.1:47197/";
-    private const string MutexName = @"Local\HaishibaPhotoStudio-Desktop";
-    private const string StopName = @"Local\HaishibaPhotoStudio-Stop";
+    private const string Title = "灰柴照片工作室 0.2.0";
+    private const string Url = "http://127.0.0.1:47916/";
+    private const string MutexName = @"Local\HaishibaOne-Desktop";
+    private const string StopName = @"Local\HaishibaOne-Stop";
 
     [STAThread]
     private static int Main(string[] arguments)
@@ -58,15 +58,19 @@ internal static class Launcher
     private static int Run(bool headless)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
+        foreach (string file in new[] { @"runtime\node\node.exe", @"outputs\studio\server.mjs", @"runtime\python\python.exe", @"runtime\lightcraft\lightcraft-cli.exe", @"runtime\lightcraft\portable.txt" })
+            if (!File.Exists(Path.Combine(root,file))) throw new FileNotFoundException("公開版缺少檔案，請完整解壓縮並保留資料夾結構。 " + file);
         var options = new ProcessStartInfo(Path.Combine(root, @"runtime\node\node.exe"));
         options.Arguments = "outputs\\studio\\server.mjs";
         options.WorkingDirectory = root;
         options.UseShellExecute = false;
         options.CreateNoWindow = true;
-        options.EnvironmentVariables["PHOTO_STUDIO_PORT"] = "47197";
+        options.EnvironmentVariables["PHOTO_STUDIO_PORT"] = "47916";
         options.EnvironmentVariables["PHOTO_STUDIO_PYTHON"] = Path.Combine(root, @"runtime\python\python.exe");
         options.EnvironmentVariables["PHOTO_STUDIO_CONTROL"] = "1";
+        options.EnvironmentVariables.Remove("PHOTO_STUDIO_LIBRARY");
         options.EnvironmentVariables.Remove("NODE_PATH");
+        options.EnvironmentVariables["PYTHONDONTWRITEBYTECODE"]="1";
         options.EnvironmentVariables.Remove("NODE_OPTIONS");
 
         using (var stop = new EventWaitHandle(false, EventResetMode.AutoReset, StopName))
@@ -74,7 +78,7 @@ internal static class Launcher
         {
             try
             {
-                if (!WaitForStudio(backend)) throw new InvalidOperationException("工作室無法啟動。請確認 47197 連接埠可用。");
+                if (!WaitForStudio(backend)) throw new InvalidOperationException("工作室無法啟動。請確認 47916 連接埠可用。");
                 if (headless)
                 {
                     while (!backend.HasExited && !stop.WaitOne(250)) { }
@@ -95,7 +99,7 @@ internal static class Launcher
                     timer.Interval = 250;
                     timer.Tick += delegate { if (backend.HasExited || stop.WaitOne(0)) Application.ExitThread(); };
                     timer.Start();
-                    OpenBrowser();
+                    if (Array.IndexOf(Environment.GetCommandLineArgs(), "--tray") < 0) OpenBrowser();
                     Application.Run();
                     tray.Visible = false;
                 }
@@ -115,12 +119,12 @@ internal static class Launcher
             if (backend != null && backend.HasExited) return false;
             try
             {
-                var request = (HttpWebRequest)WebRequest.Create(Url + "studio/status");
+                var request = (HttpWebRequest)WebRequest.Create(Url + "finish/status");
                 request.Proxy = null;
                 request.Timeout = 400;
                 using (var response = request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream()))
-                    if (reader.ReadToEnd().Contains("\"app\":\"haishiba-photo-studio\"")) return true;
+                    if (reader.ReadToEnd().Contains("\"app\":\"haishiba-one\"")) return true;
             }
             catch (WebException) { }
             Thread.Sleep(175);

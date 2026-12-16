@@ -65,7 +65,7 @@ function loadClassifier(ort) {
   return classifier;
 }
 
-export async function sceneStyleScores(bytes) {
+export async function sceneStyleScores(bytes, vocabulary=prompts) {
   const sharp = requireRuntime("sharp");
   const ort = requireRuntime("onnxruntime-node");
   const [{ session, tokens }, rgb] = await Promise.all([
@@ -79,12 +79,19 @@ export async function sceneStyleScores(bytes) {
   for (let c = 0; c < 3; c++) {
     for (let i = 0; i < area; i++) channels[c * area + i] = (rgb[i * 3 + c] / 255 - mean[c]) / std[c];
   }
+  let inputs=tokens;
+  if(vocabulary!==prompts){
+    const n=Math.max(...vocabulary.map(v=>v[1].length)),shape=[vocabulary.length,n];
+    const ids=new BigInt64Array(n*shape[0]).fill(49407n),mask=new BigInt64Array(ids.length);
+    vocabulary.forEach(([,seq],i)=>{ids.set(seq.map(BigInt),i*n);mask.fill(1n,i*n,i*n+seq.length)});
+    inputs={input_ids:new ort.Tensor("int64",ids,shape),attention_mask:new ort.Tensor("int64",mask,shape)};
+  }
   const { logits_per_image: output } = await session.run({
-    ...tokens,
+    ...inputs,
     pixel_values: new ort.Tensor("float32", channels, [1, 3, edge, edge]),
   }, ["logits_per_image"]);
   const scores = {};
-  prompts.forEach(([scene], index) => {
+  vocabulary.forEach(([scene], index) => {
     scores[scene] = Math.max(scores[scene] ?? -Infinity, output.data[index]);
   });
   return scores;

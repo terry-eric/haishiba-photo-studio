@@ -16,14 +16,14 @@ function isRawName(name) {
   return RAW_EXTENSION.test(name || "");
 }
 
-function decodePhotoSource(file) {
-  return isRawName(file.name) ? loadRawPhoto(file) : createImageBitmap(file, { imageOrientation: "from-image" });
+function decodePhotoSource(file,protect=true) {
+  return isRawName(file.name) ? loadRawPhoto(file,protect) : createImageBitmap(file, { imageOrientation: "from-image" });
 }
 
-async function loadRawPhoto(file) {
+async function loadRawPhoto(file,protect=true) {
   if (location.protocol === "file:") throw new Error("請在 Codex 的本機預覽開啟工作台以讀取 RAW。");
   const response = await fetch("./raw/decode", {
-    method: "POST", body: file, headers: { "X-Qingtone-Raw-Preview": "1" },
+    method: "POST", body: file, headers: { "X-Qingtone-Raw-Preview": "1", "X-Raw-Protect":protect?"1":"0" },
   });
   if (!response.ok) {
     const error = await response.json().catch(() => null);
@@ -45,7 +45,7 @@ async function loadRawPhoto(file) {
     throw new Error("解碼器傳回的 RAW 像素資料格式不正確。");
   }
   return {
-    raw: true, pixels: new Uint16Array(data, 16, width * height * 3), width, height, gain,
+    raw: true, protect, pixels: new Uint16Array(data, 16, width * height * 3), width, height, gain,
     cameraPreview: validPreview ? new Blob([new Uint8Array(data, pixelEnd)], { type: "image/jpeg" }) : null,
   };
 }

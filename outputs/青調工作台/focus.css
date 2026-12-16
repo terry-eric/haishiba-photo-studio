@@ -1,0 +1,50 @@
+#fc-open{background:#123b38;border-color:#517b6c;color:#cef0d9}
+#fc-dialog{color:#d4e4e1;background:#101d20;border:1px solid #405959;border-radius:15px;width:min(1420px,97vw);max-width:98vw;max-height:96dvh;margin:auto;overflow:auto;scrollbar-width:thin;padding:0;font:14px/1.5 "Segoe UI","Microsoft JhengHei",sans-serif}
+#fc-dialog::backdrop{background:#030908dc}
+#fc-dialog [hidden]{display:none!important}
+.fc-head,.fc-row,.fc-label{display:flex;align-items:center;gap:8px}
+#fc-dialog .fc-head{justify-content:space-between;padding:13px 17px;background:#142529;border-bottom:1px solid #294344;position:static}
+#fc-title{font-size:19px;margin:0;color:#d4f1df}
+#fc-name,#fc-dialog footer,.fc-label span,#fc-hit{font-size:12px;color:#a8c0be}
+#fc-name{max-width:54vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fc-layout{display:grid;grid-template-columns:minmax(0,1fr) 325px;gap:16px;padding:16px 17px 0;align-items:center}
+.fc-picture{min-width:0}
+#fc-art{display:block;width:min(100%,calc(64dvh * var(--aspect,1.7778)));height:auto;margin:auto;border-radius:7px;background:#0a1013;touch-action:none;cursor:crosshair}
+#fc-art[data-mode=split]{cursor:ew-resize}
+#fc-dialog button,#fc-dialog select,#fc-dialog input{font:inherit;line-height:1.4;min-height:33px;border-radius:7px;padding:6px 10px;min-width:0}
+#fc-dialog button[aria-pressed=true]{background:#234d45;color:#d4f6de;border-color:#85c3a6}
+#fc-dialog button:disabled{opacity:.48}
+#fc-dialog select,#fc-query{background:#101e20;color:#e5f0ed;border:1px solid #3d5756;width:100%;display:block;box-sizing:border-box}
+#fc-method,#fc-text,#fc-words,#fc-scan,#fc-hit{margin-top:8px}
+#fc-scan,#fc-words button,#fc-modes button,#fc-trials button{flex:1;width:100%}
+#fc-query::placeholder{color:#8fa9ac}
+#fc-dialog #fc-words button,#fc-dialog #fc-trials button{font-size:13px;padding:4px 2px;min-height:28px}
+#fc-dialog #fc-run{white-space:nowrap;flex:none;min-width:78px}
+#fc-dialog #fc-style{flex:1}
+#fc-modes{margin-top:10px}
+#fc-status{margin:6px 0 0;min-height:21px;color:#a2dec1;font-size:13px;overflow-wrap:anywhere}
+#fc-status[data-error=true]{color:#ffbb98}
+#fc-tools{display:grid;gap:12px;align-self:stretch;align-content:center}
+.fc-block{padding:14px;border:1px solid #334d4f;background:#17292c;border-radius:12px;min-width:0}
+.fc-label{justify-content:space-between;color:#e5f3eb;margin-bottom:8px}
+#fc-summary{font-size:13px;color:#c7d9d4;margin-top:10px;line-height:1.65;white-space:pre-line}
+#fc-trials:not(:empty){margin-top:9px}
+#fc-dialog footer{padding:12px 17px 14px}
+@media(max-width:1020px){
+ #fc-layout{grid-template-columns:1fr;padding:11px 12px 0;gap:9px}
+ #fc-tools{grid-template-columns:1fr 1fr;gap:10px}
+ .fc-block{padding:10px}
+ #fc-art{width:min(100%,calc(43dvh * var(--aspect,1.7778)))}
+ #fc-dialog .fc-head{padding:10px 13px}
+ #fc-dialog footer{padding:9px 13px}
+ #fc-dialog button,#fc-dialog select,#fc-dialog input{font-size:13px;padding:5px 7px}
+ .file-actions{flex-wrap:wrap;gap:5px}
+}
+@media(max-width:610px){
+ #fc-tools{grid-template-columns:1fr}
+ #fc-name{max-width:43vw}
+ #fc-dialog .fc-row{gap:4px}
+ #fc-dialog .fc-head{padding:8px}
+ #fc-modes button{white-space:nowrap}
+ #fc-dialog #fc-title{font-size:17px}
+}

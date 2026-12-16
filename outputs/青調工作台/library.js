@@ -197,8 +197,8 @@ async function libraryPhotoFile(photo, folder = album.title) {
   if (photo.file) return photo.file;
   const response = await fetch(`./library/file/${photo.id}`);
   if (!response.ok) throw new Error("照片無法讀取，可能已移動。");
-  const data = await response.blob();
-  const file = new File([data], photo.name, { type: data.type });
+  const data = await response.arrayBuffer();
+  const file = new File([data], photo.name, { type: response.headers.get("Content-Type") || "" });
   libraryFileKeys.set(file, libraryPhotoKey(folder, photo));
   return file;
 }

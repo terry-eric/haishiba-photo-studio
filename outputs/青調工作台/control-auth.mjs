@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 export async function localControlToken(port, create = false) {
-  const directory = join(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "state"), "HaishibaPhotoStudio");
+  const directory = join(process.env.LOCALAPPDATA ?? join(homedir(), ".local", "state"), "HaishibaOne");
   const path = join(directory, `control-${port}.token`);
   if (create) {
     await mkdir(directory, { recursive: true, mode: 0o700 });

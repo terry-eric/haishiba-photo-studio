@@ -4,9 +4,11 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101d20">
-  <title>灰柴照片工作室</title>
+  <title>灰柴照片工作室｜0.2.0</title>
   <link rel="stylesheet" href="./studio.css">
   <link rel="stylesheet" href="./library.css">
+  <link rel="stylesheet" href="./range-panel.css">
+  <script src="./range-engine.js" defer></script>
   <script src="./develop.js?v=light-source" defer></script>
   <script src="./raw-photo.js" defer></script>
   <script src="./render.js?v=full-size-png" defer></script>
@@ -17,7 +19,15 @@
   <script src="./selection-workflow.js" defer></script>
   <script src="./zip.js" defer></script>
   <script src="./library.js?v=photo-projects" defer></script>
+  <script src="./edit-plan.js" defer></script>
+  <script src="./range-panel.js" defer></script>
   <script src="./live-control.js" defer></script>
+  <link rel="stylesheet" href="./finish.css">
+  <link rel="stylesheet" href="./focus.css">
+  <script src="./panel.js" defer></script>
+  <script src="./focus.js" defer></script>
+  <link rel="stylesheet" href="./quality.css">
+  <script src="./quality.js" defer></script>
 </head>
 <body>
   <header class="top">
@@ -40,6 +50,9 @@
           <select id="export-format" aria-label="匯出格式"><option value="png" selected>PNG（無壓縮）</option><option value="jpeg">JPG</option></select>
         </div>
       </details>
+      <button type="button" id="fc-open" disabled>智慧布光</button>
+      <button type="button" id="lc-open" disabled>分析與精修</button>
+      <button type="button" id="hq-open">畫質檢查</button>
       <button type="button" id="export" class="primary" disabled>匯出 PNG</button>
     </div>
   </header>
@@ -101,6 +114,8 @@
           分割位置 <input id="split-position" type="range" min="2" max="98" value="50" aria-label="分割位置">
         </label>
         <div class="history" role="group" aria-label="編輯歷史">
+          <button type="button" id="precision-commit" class="primary" hidden>套用精修</button>
+          <button type="button" id="precision-discard" hidden>放棄預覽</button>
           <button type="button" id="undo" disabled>復原</button>
           <button type="button" id="redo" disabled>重做</button>
         </div>
@@ -164,6 +179,13 @@
         </details>
         <details id="ai-grade-prompt">
           <summary>調色 Prompt</summary>
+          <label for="ride-mode">騎旅修圖</label>
+          <select id="ride-mode">
+            <option value="自動">自動判斷光線與顏色</option>
+            <option value="柔光去霧">柔光去霧（需辨識到主體）</option>
+            <option value="關閉">關閉騎旅修圖</option>
+          </select>
+          <p class="help">儲存後重新分析。自動模式會依畫面選用逆光補亮、葉色去黃、晚霞增色或柔光去霧。背景按主體輪廓分離。雪景、山脊和黑白風格保留原調色。</p>
           <label for="grade-prompt-text">我的預設指令</label>
           <textarea id="grade-prompt-text" rows="10" spellcheck="false" aria-describedby="grade-prompt-help"></textarea>
           <p class="help" id="grade-prompt-help">「分區調色：拉開主體與背景」會依原有色彩分開調整兩區。用「色彩強度」控制幅度。</p>
@@ -187,6 +209,11 @@
           <button type="button" id="ai-sky" disabled>AI 選天空</button>
           <button type="button" id="ai-subject" disabled>AI 選主體</button>
         </div>
+        <div class="range-actions">
+          <button type="button" data-range="depth" disabled>AI 景深</button>
+          <button type="button" data-range="luminance" disabled>明度範圍</button>
+          <button type="button" data-range="color" disabled>多點取色</button>
+        </div>
         <p class="help" data-segformer-notice hidden>SegFormer 遮色片限非商業研究或評估。<a href="./SegFormer-LICENSE.txt" target="_blank" rel="noopener">完整原授權</a></p>
         <p class="help ai-note" id="ai-model-note" hidden></p>
         <div id="mask-list" class="mask-list"><p class="empty">開啟照片以開始局部調色。</p></div>
@@ -199,6 +226,7 @@
           <label class="switch"><input id="invert" type="checkbox"> 反轉</label>
         </div>
         <div id="components" class="components"></div>
+        <button id="range-edit" type="button" hidden>重新調整範圍</button>
         <div class="component-actions">
           <button type="button" id="add-component">＋ 範圍</button>
           <label class="operation" id="operation-label" hidden><span>運算</span>
@@ -239,6 +267,9 @@
           <button type="button" id="subject-brighten" class="accent" hidden>提亮主體</button>
         </div>
         <div id="adjust-sliders"></div>
+        <h3>騎旅修圖</h3>
+        <div id="ride-sliders"></div>
+        <p class="help">柔光往左加深、往右提亮。先救回暗部，再微調柔光。</p>
       </section>
       </div>
       <div id="global-panels" class="control-panels" hidden>
@@ -366,6 +397,39 @@
       </section>
     </section>
   </dialog>
+  <dialog id="range-dialog" aria-labelledby="range-title">
+    <div class="section-top"><h2 id="range-title">範圍選取</h2>
+      <button id="range-cancel" type="button" class="quiet">取消</button></div>
+    <div class="range-body">
+      <div class="range-visual">
+        <div class="range-stage"><canvas id="range-canvas" aria-label="在未裁切原圖上點選取樣"></canvas></div>
+        <div class="range-row"><select id="range-view" aria-label="預覽模式">
+          <option value="overlay">紅色覆蓋</option><option value="gray">灰階圖</option>
+          <option value="mask">黑白遮罩</option><option value="original">原圖</option></select>
+          <output id="range-stats"></output></div>
+      </div>
+      <div class="range-side">
+        <p id="range-help" class="help"></p>
+        <div id="range-bands">
+          <div class="range-row" id="range-presets"></div>
+          <svg viewBox="0 0 300 46" aria-hidden="true"><polygon id="range-curve"></polygon></svg>
+          <div class="range-row help"><span id="range-start"></span><span id="range-end"></span></div>
+          <div id="range-sliders"></div>
+        </div>
+        <div id="range-colors">
+          <div id="range-swatches" class="range-row"></div>
+          <label class="range-tuning">容差<input type="range" id="range-tolerance" min="1" max="1000"><output id="range-tol"></output></label>
+        </div>
+        <p id="range-message" role="status"></p>
+        <select id="range-action" aria-label="套用至遮色片">
+          <option value="new">新增遮色片</option><option value="intersect">與目前遮色片取交集</option>
+          <option value="subtract">從目前遮色片減去</option><option value="add">加到目前遮色片</option>
+          <option value="edit">更新目前範圍</option>
+        </select>
+        <button class="accent" type="button" id="range-save" disabled>套用範圍</button>
+      </div>
+    </div>
+  </dialog>
   <dialog id="name-dialog">
     <form method="dialog">
       <label for="name-input" id="name-label">名稱</label>
@@ -373,5 +437,91 @@
       <div><button value="cancel" formnovalidate>取消</button><button value="save" class="primary">儲存</button></div>
     </form>
   </dialog>
+<dialog id="lc-dialog" aria-labelledby="lc-heading">
+ <div class="lc-head">
+   <div><h2 id="lc-heading">分析與精修</h2><span class="lc-meta" id="lc-photo"></span></div>
+   <div class="lc-row"><button id="lc-cancel">取消</button><button id="lc-keep" class="primary">保留設定</button></div>
+ </div>
+ <div class="lc-layout">
+   <div class="lc-left">
+     <div id="lc-stage"><img id="lc-after" alt="分析與精修結果"><img id="lc-before" alt="灰柴底圖"><div id="lc-divider" hidden></div></div>
+     <div class="lc-row lc-compare"><button id="lc-base">灰柴底圖</button><input id="lc-split" type="range" aria-label="底圖顯示比例" min="0" max="100" value="0"><button id="lc-result">精修後</button><button id="lc-half">分割</button></div>
+     <p id="lc-status" role="status" aria-live="polite">準備底圖</p>
+   </div>
+   <section class="lc-right">
+    <nav id="lc-tabs" aria-label="LightCraft 工具">
+     <button id="lc-assess" aria-pressed="true">分析</button><button id="lc-tune" aria-pressed="false">精修</button><button id="lc-pick" aria-pressed="false">選片</button>
+    </nav>
+    <div id="lc-assess-page">
+     <div id="lc-empty">正在準備分析…</div>
+     <div id="lc-metrics" hidden>
+      <div class="lc-graphs">
+       <figure><canvas id="lc-wave" width="256" height="256" aria-label="亮度波形"></canvas><figcaption>亮度波形</figcaption></figure>
+       <figure><canvas id="lc-vector" width="160" height="160" aria-label="色彩向量"></canvas><figcaption>色彩向量</figcaption></figure>
+      </div>
+      <div class="lc-stats">
+       <span>預覽取樣</span><span>灰柴底圖</span><span>目前結果</span>
+       <span>純黑</span><span id="lc-b0"></span><strong id="lc-b1"></strong>
+       <span>純白</span><span id="lc-w0"></span><strong id="lc-w1"></strong>
+       <span>清晰度分數</span><span id="lc-q0"></span><strong id="lc-q1"></strong>
+       <span>膚色範圍占比</span><span id="lc-k0"></span><strong id="lc-k1"></strong>
+      </div>
+      <div id="lc-readout"></div>
+      <p id="lc-advice"></p>
+      <div class="lc-row lc-quick"><button id="lc-tone" aria-pressed="false">自動調色</button><button id="lc-balance" aria-pressed="false">白平衡</button><button id="lc-guard">修正溢出</button></div>
+      <p id="lc-suggestion"></p>
+      <button id="lc-back" hidden>退回上次修正</button>
+     </div>
+     <button id="lc-retry" hidden>重新分析</button>
+    </div>
+    <div id="lc-pick-page" hidden>
+     <h3>比較一組照片</h3>
+     <p>選 2 至 12 張 JPG、PNG 或 WebP。LightCraft 依預覽清晰度排序，在相似照片中標出建議保留的版本。</p>
+     <input hidden type="file" id="lc-files" accept="image/jpeg,image/png,image/webp" multiple>
+     <button id="lc-choose">選擇照片</button>
+     <p id="lc-batch-status" role="status">僅在本機比較，不會更換畫布或修改原檔。</p>
+     <div id="lc-list"></div>
+    </div>
+    <div id="lc-tune-page" hidden>
+    <div class="lc-row lc-scope"><label for="lc-scope">範圍</label><select id="lc-scope"></select><button id="lc-reset">重設此區</button></div>
+    <div class="lc-row lc-presets"><button data-lc="clear">通透</button><button data-lc="soft">柔光</button><button data-lc="detail">衣料細節</button></div>
+    <div id="lc-fields"></div>
+    </div>
+    <div class="lc-row lc-actions"><button id="lc-refresh">更新預覽</button><button id="lc-export" class="primary">產生原尺寸 PNG</button></div>
+    <div id="lc-ready" hidden><a download id="lc-download">下載 PNG</a><span id="lc-size"></span></div>
+   </section>
+ </div>
+ <div class="lc-bottom">本機運算　·　精修結果在此預覽。保留後可從「專案」儲存編輯檔。主畫布顯示灰柴底圖。</div>
+</dialog>
+<dialog id="fc-dialog" aria-labelledby="fc-title">
+ <header class="fc-head">
+  <div><h2 id="fc-title">智慧布光</h2><div id="fc-name"></div></div>
+  <div class="fc-row"><button id="fc-cancel">取消</button><button id="fc-keep" class="primary" disabled>保留圖層</button></div>
+ </header>
+ <div id="fc-layout">
+  <div class="fc-picture">
+   <canvas id="fc-art" aria-label="照片預覽，點選物件或拖曳分割線"></canvas>
+   <div id="fc-modes" class="fc-row"><button id="fc-original">調整前</button><button id="fc-mask">遮罩</button><button id="fc-split">分割</button><button id="fc-result">布光後</button></div>
+   <div id="fc-status" role="status" aria-live="polite"></div>
+  </div>
+  <section id="fc-tools">
+   <div class="fc-block">
+    <div class="fc-label"><b>01　選擇主體</b><span id="fc-model">本機運算</span></div>
+    <select aria-label="選取方式" id="fc-method"><option value="auto">自動判斷主體</option><option value="prompt">SAM 3 文字選取</option><option value="point">SAM 3 點選物件</option><option value="gray">灰柴 AI 主體</option></select>
+    <div id="fc-text"><input id="fc-query" aria-label="物件名稱" maxlength="80" placeholder="輸入人物、背包、tree 等物件名稱"><div id="fc-words" class="fc-row"><button>人物</button><button>背包</button><button>樹木</button><button>花朵</button></div></div>
+    <div id="fc-hit" hidden>請在照片上按一下目標物件。</div>
+    <button id="fc-scan">預覽選區</button>
+   </div>
+   <div class="fc-block">
+    <div class="fc-label"><b>02　試算光線</b><span id="fc-coverage"></span></div>
+    <div class="fc-row"><select id="fc-style" aria-label="布光意圖"><option value="auto">依現場光線</option><option value="focus">強化視覺集中</option><option value="soft">柔和補光</option><option value="silhouette">保留剪影</option></select>
+    <button id="fc-run" class="primary">自動精修</button></div>
+    <div id="fc-summary">試算三組光線，檢查主體亮度、周圍反差與亮暗部細節，保留較自然的一組。</div>
+    <div id="fc-trials" class="fc-row"></div>
+   </div>
+  </section>
+ </div>
+ <footer>可只保留選區，也可保留整組布光。回到灰柴後能逐層微調或復原。預覽以灰柴畫布為準，LightCraft 的後製效果另在精修面板查看。</footer>
+</dialog>
 </body>
 </html>

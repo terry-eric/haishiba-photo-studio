@@ -1,0 +1,29 @@
+.range-actions { display:grid; grid-template-columns:repeat(3,1fr); gap:.36rem; margin:.55rem 0; }
+.range-actions button { padding:.35rem .15rem; font-size:.87rem; }
+#range-dialog { width:min(1040px,96vw); max-height:94dvh; padding:1rem; color:var(--text); background:var(--surface); border:1px solid var(--border); border-radius:var(--radius); }
+#range-dialog::backdrop { background:#030c0fc7; }
+#range-dialog .section-top { margin-bottom:.8rem; }
+#range-title { font-size:1.12rem; }
+.range-body { display:grid; grid-template-columns:minmax(0,1fr) minmax(265px,30%); gap:1rem; }
+.range-visual,.range-side { display:flex; flex-direction:column; gap:.7rem; min-width:0; }
+.range-stage { flex:1; display:grid; place-items:center; background:#091113; border-radius:9px; min-height:180px; }
+#range-canvas { display:block; width:auto; height:auto; max-width:100%; max-height:66dvh; cursor:crosshair; touch-action:none; }
+.range-row,.range-tuning { display:flex; justify-content:space-between; align-items:center; gap:.4rem; }
+.range-tuning { display:grid; grid-template-columns:4.5rem 1fr 3.4rem; font-size:.87rem; min-height:38px; }
+.range-tuning input { min-width:0; width:100%; padding:0; accent-color:var(--mint); }
+.range-tuning output,#range-stats { text-align:right; font-variant-numeric:tabular-nums; color:var(--mint); }
+#range-stats { font-size:.84rem; }
+#range-presets button { flex:1; padding:.2rem; }
+#range-bands svg { display:block; background:linear-gradient(90deg,#111,#eee); margin-top:.85rem; width:100%; border-radius:5px; }
+#range-curve { fill:#1c9c85a8; stroke:#073c37; stroke-width:2; }
+#range-bands.near-first svg { background:linear-gradient(90deg,#eee,#111); }
+#range-action { margin-top:auto; max-width:100%; }
+#range-message { font-size:.85rem; color:var(--muted); }
+#range-swatches { justify-content:flex-start; flex-wrap:wrap; margin:.7rem 0; }
+#range-swatches button { width:38px; color:white; text-shadow:0 0 4px #000,0 0 2px #000; font-size:1.2rem; }
+@media(max-width:760px) {
+  .range-body { grid-template-columns:1fr; }
+  #range-canvas { max-height:36dvh; }
+  .range-stage { min-height:90px; }
+  .range-tuning { min-height:31px; }
+}

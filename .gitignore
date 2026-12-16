@@ -7,3 +7,12 @@ __pycache__/
 *.onnx
 *.qingtone
 *.zip
+
+/runtime/
+*.safetensors
+*.cr3
+*.dng
+*.arw
+*.nef
+*.heic
+*.log

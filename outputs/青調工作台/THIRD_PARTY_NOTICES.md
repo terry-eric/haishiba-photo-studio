@@ -16,10 +16,15 @@
 
 本機執行時，把 [固定版本的量化模型](https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/6b7c523703ae26e39be4b03774966f8571c7f523/onnx/model_quantized.onnx) 存到工作區的 `work/qingtone-ai/scene-clip.onnx`，與既有的 Sharp、ONNX Runtime 同目錄。SHA-256 為 `0898a3facfdb27f0a041e57649b4989cfd094e4a0040d6ae75ed69917dfc7328`。
 
-Windows 安裝版的主體遮色片使用 [U²-NetP](https://github.com/xuebinqin/U-2-Net)，採 [Apache-2.0 授權](https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE)。ONNX 權重由 [rembg 發佈](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)，SHA-256 為 `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`。
+Windows 公開版的主體遮色片使用 [U²-NetP](https://github.com/xuebinqin/U-2-Net)，採 [Apache-2.0 授權](https://github.com/xuebinqin/U-2-Net/blob/master/LICENSE)。ONNX 權重由 [rembg 發佈](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx)，SHA-256 為 `309c8469258dda742793dce0ebea8e6dd393174f89934733ecc8b14c76f4ddd8`。
 
-Windows 選裝版與本機自備的 SegFormer B0 權重均限非商業研究或評估。模型由 [NVIDIA 發布](https://huggingface.co/nvidia/segformer-b0-finetuned-ade-512-512)，安裝版使用 [Xenova 的 ONNX 轉檔](https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/tree/d3e5499fa8701ff0453ca940a8dfeae39b2f1504)，SHA-256 為 `3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2`。[NVIDIA 完整原授權](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE) 隨 Windows 安裝檔收錄為 `SegFormer-LICENSE.txt`。安裝版使用的其他程式庫來源及授權見安裝目錄的「第三方授權」。
+Windows 選裝版與本機自備的 SegFormer B0 權重均限非商業研究或評估。模型由 [NVIDIA 發布](https://huggingface.co/nvidia/segformer-b0-finetuned-ade-512-512)，安裝版使用 [Xenova 的 ONNX 轉檔](https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/tree/d3e5499fa8701ff0453ca940a8dfeae39b2f1504)，SHA-256 為 `3e5c18a4be395f16646438d54c42377ddc202edfa33d5eced0c9506de75c44c2`。[NVIDIA 完整原授權](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE) 隨 Windows 公開版收錄為 `SegFormer-LICENSE.txt`。安裝版使用的其他程式庫來源及授權見安裝目錄的「第三方授權」。
 
 ## 選圖流程的構圖 Skill
 
 工作室的構圖檢查參考 [Erich Owens 的 Photo Composition Critic](https://github.com/curiositech/some_claude_skills/blob/f3688811a5be25896a1522bb3161532728d2db30/.claude/skills/photo-composition-critic/SKILL.md)，來源為 `curiositech/some_claude_skills`，固定於 commit `f3688811a5be25896a1522bb3161532728d2db30`。原始 [SKILL.md](third_party/photo-composition-critic/SKILL.md)、參考資料及 [MIT 授權](third_party/photo-composition-critic/LICENSE) 隨工作室附帶。UI 轉譯焦點、引導線、留白及裁切邊緣檢查，裁切候選使用工作室本機計算。
+
+
+## LightCraft 與 SAM 3
+
+Windows 版包含未修改的 [LightCraft 0.23.0 CLI](https://github.com/storytold/lightcraft/tree/v0.23.0)，保留其 NOTICE、MIT、Apache-2.0 與字型授權。crates/segment 僅適用 Apache-2.0。另行下載的 [Meta SAM 3 模型](https://github.com/facebookresearch/sam3/blob/main/LICENSE) 受 SAM License 約束。灰柴的雙授權不會取代這些條款。

@@ -1,12 +1,23 @@
 # 灰柴照片工作室
 
-## 下載 Windows 安裝版
+## Windows x64 公開版 0.2.0
 
-從 [GitHub Releases](https://github.com/terry-eric/haishiba-photo-studio/releases/latest) 下載 `HaishibaPhotoStudio-*-win-x64-setup.exe`。Windows 10／11 x64 安裝後，在開始功能表開啟「灰柴照片工作室」，會在預設瀏覽器顯示本機工作室。用「照片庫 → 開啟資料夾」即可瀏覽自己的照片。
+[下載 Windows 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/latest) → 完整解壓縮到可寫入的短路徑 → 執行 `Haishiba-Public/Haishiba.exe`。開啟照片即可編輯，從「專案」載入或儲存 `.qingtone`。專案可能包含原圖，分享前請確認內容。執行 `Verify.cmd` 可核對包內檔案。
 
-安裝檔已附所需的 Node.js、Python、RAW 解碼器與離線 AI 模型。如果電腦缺少新版 [Microsoft Visual C++ x64 執行環境](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)，安裝程式會從 Microsoft 下載，這一步需網路與管理員授權。公開版配備 U²-NetP 主體遮色片與 CLIP 場景調色，天空可以用手動遮色片或漸層調整。第三方授權與來源可從開始功能表的「第三方授權」開啟。要結束背景工作室，可從 Windows 通知區的圖示選「結束工作室」。
+需要 Windows x64、WebGL 2 瀏覽器及 [Visual C++ v14 x64 執行階段](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)。啟動程式尚未簽章。使用前可比對 Release 的 SHA-256。舊版請先存檔並從系統匣結束，使用新資料夾啟動。工作室僅監聽本機，資料夾權限及偏好不會跨連接埠自動搬移。
 
-安裝程式預設勾選「SegFormer AI 選天空（限非商業研究或評估）」。其他用途請在安裝時取消勾選。選裝後可使用 AI 天空遮色片，AI 自動調色與照片庫的 AI 智慧選風格也會使用模型做場景分區。模型隨同一份安裝檔提供。若要重新選擇，可再執行安裝程式。 [NVIDIA 完整授權](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE)
+### 同一套程式，按需選裝
+
+Windows 套件內附 Node.js、Python、RAW 解碼器、U²-NetP、CLIP、Depth Anything V2 Small 與 LightCraft 0.23.0 命令列引擎。日常修圖、主體選取、手動遮罩、智慧布光、景深和畫質檢查無需登入 GPT。另接 AI 助手時，請自行確認預覽圖片的傳送範圍。
+
+執行 `Models.cmd`，先讀相應授權再決定是否下載。安裝完成後重開工作室。檢查選裝模型用 `Models.cmd --check`。兩個模型的權重均未隨 ZIP 發布。
+
+- [Meta SAM 3](https://github.com/facebookresearch/sam3/blob/main/LICENSE) 約 3.44 GB，透過 LightCraft 下載。供文字及點選物件、自動補光交叉檢查使用。未裝時 CLI 會保留全圖調整並略過需要語意判斷的局部補光。智慧布光可用灰柴主體辨識或既有遮罩。
+- [NVIDIA SegFormer](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE) 限非商業研究或評估。選裝後會用於天空、主體與場景分區。一般使用請維持預設不安裝。
+
+### 開源授權
+
+灰柴原創程式可擇一使用 [MIT](LICENSE-MIT) 或 [Apache-2.0](LICENSE-APACHE)。第三方引擎、模型、字型、調色預設與構圖參考依各自授權。[NOTICE](NOTICE) · [第三方來源](outputs/青調工作台/THIRD_PARTY_NOTICES.md) · [Windows 元件](packaging/windows/THIRD-PARTY.txt)
 
 本機執行的照片調色工具，可開啟 JPG、PNG 等常用圖片與相機 RAW，使用分割對照檢查調整。照片庫支援預設套用及批次匯出。局部工具包括遮色片、線性漸層與可調方向的補光。
 
@@ -19,6 +30,16 @@
 可以檢視裁切框或分割預覽整份建議。按下套用才會改變照片的裁切或調色，並可逐張微調遮色片。照片庫的「AI 智慧選風格」會依同一順序分析勾選的照片，等你審閱後再套用並匯出。手動選主體和裁切工具也可獨立使用。
 
 App 的「構圖 Skill 與來源」內附 Photo Composition Critic 原文及 MIT 授權。更多來源見[第三方授權與來源](outputs/青調工作台/THIRD_PARTY_NOTICES.md)。
+
+## 從原始碼建置 Windows 公開版
+
+使用 PowerShell 7、Node.js 24 與 npm、.NET Framework x64 編譯器。在儲存庫根目錄執行以下命令。建置腳本只複製列出的應用程式檔案，從上游取得相依套件，輸出至 `work/windows-build/release`。重建時可指定空的 `-OutputDirectory`。已驗證的相同相依套件快取可用 `-RuntimeFrom` 指定，內容指紋不符就停止。一般建置不需要此參數。
+
+```powershell
+pwsh -File packaging/windows/Build-Installer.ps1
+```
+
+不含二進位檔案的原始碼模式請依下節安裝 npm 相依套件。LightCraft 功能另需將 Windows 發行包的 `runtime/lightcraft` 連同其授權放至儲存庫同名目錄。未安裝額外模型時，請使用一般主體或手動遮罩。
 
 ## 本機啟動
 
@@ -36,7 +57,7 @@ JPG 手動調色與選圖流程可直接使用。若要連接本機照片庫，�
 
 ```powershell
 python -m pip install --target work/qingtone-raw rawpy==0.28.0 Pillow
-npm ci --prefix work/qingtone-ai
+npm ci --ignore-scripts --prefix work/qingtone-ai
 ```
 
 從原始碼啟動時，可以將 [U²-NetP ONNX](https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2netp.onnx) 下載為 `work/qingtone-ai/u2netp.onnx`，供主體和分區調色分析使用。若符合 [NVIDIA SegFormer 研究與評估授權](https://github.com/NVlabs/SegFormer/blob/master/LICENSE)，也可自備 [SegFormer ADE20K ONNX](https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/blob/d3e5499fa8701ff0453ca940a8dfeae39b2f1504/onnx/model.onnx) 放在 `work/qingtone-ai/sky.onnx`，供天空與場景分區使用。
@@ -49,13 +70,37 @@ npm ci --prefix work/qingtone-ai
 
 在「照片庫」勾選照片，將「批次處理」設為「只裁切 1:1（置中）」。可以先在同一個工作室分頁預覽第一張，再回到照片庫匯出選取的照片。
 
-工作室單張與批次匯出預設使用未壓縮的 PNG，保留裁切後的原生像素尺寸。用安裝版 CLI 也可一次裁切多張單張 JPG、PNG、WebP 或 AVIF，預設以原生尺寸輸出 PNG。需要 JPG 時可選 `--format jpeg`。新資料夾內含 `Photos.zip` 和 `Preview.jpg`，預覽的編號對應 ZIP 檔名開頭。從原始碼執行時，請使用裝有 Pillow 的 Python。
+工作室單張與批次匯出預設使用未壓縮的 PNG，保留裁切後的原生像素尺寸。用公開版 CLI 也可一次裁切多張單張 JPG、PNG、WebP 或 AVIF，預設以原生尺寸輸出 PNG。需要 JPG 時可選 `--format jpeg`。新資料夾內含 `Photos.zip` 和 `Preview.jpg`，預覽的編號對應 ZIP 檔名開頭。從原始碼執行時，請使用裝有 Pillow 的 Python。
 
 ```powershell
 HaishibaCli.cmd crop --ratio 1:1 --output-dir ".\square" ".\IMG_01.JPG" ".\IMG_02.JPG"
 ```
 
 裁切在本機完成，不需要工作室分頁或 AI 模型。輸出需指定新資料夾，若中途失敗可以用同一路徑重試。要逐張移動主體位置時，可在工作室使用手動裁切。
+
+## FastLoop 互動精修
+
+在解壓縮後的 Windows 目錄中開啟 PowerShell。獨立精修需要 Edge 或 Chrome 與未使用的輸出資料夾。
+
+```powershell
+.\HaishibaCli.cmd edit photo.CR3 --loop --insights --output-dir first
+```
+
+等候第一張預覽與版本號，接著在同一程序每行輸入一筆 JSON。下例新增柔光並微調曝光，最後儲存 PNG、專案及修改記錄。
+
+```jsonl
+{"op":"patch","rev":1,"layers":[{"name":"柔光","mask":{"source":"ellipse","box":[0.25,0.2,0.5,0.6],"feather":20},"adjustments":{"exposure":0.2}}]}
+{"op":"patch","rev":2,"layers":[{"id":1,"adjustments":{"exposure":0.35}}]}
+{"op":"finish","rev":3}
+```
+
+不需分析可省略 `--insights`。重開同一張照片可換為 `--reuse-insights first`，原圖及遮罩校驗不符將拒絕套用。需要完整參數、故障排查及 MCP 設定時，請參閱[使用說明](packaging/windows/使用說明.txt)。
+
+## AI 自訂精修
+
+遮色片面板支援 AI 景深、明度兩端獨立漸變與多點取色。Windows 安裝包包含 [Depth Anything V2 Small ONNX](https://huggingface.co/onnx-community/depth-anything-v2-small)（Apache 2.0）。手動部署可依 packaging/windows/Build-Installer.ps1 的版本和 SHA-256 驗證模型，放在 work/qingtone-ai/depth-v2-small.onnx。僅在要求景深時載入本機模型。灰階深度圖與取樣指令見下方說明。
+
+[精修指令與 JSON 範例](precision.md) 說明獨立編輯、即時預覽、遮罩組合、分層修改和原尺寸匯出。
 
 ## CLI 即時控制
 
@@ -80,4 +125,4 @@ node "outputs/青調工作台/cli.mjs" status
 
 開著的工作室分頁會自動重連，重新整理後也會沿用同一個分頁的連線識別。CLI 會短暫等待尚未派送的指令，讓分頁有時間恢復連線。分頁關閉後，重新開啟即時工作室網址即可自動連線。
 
-Windows 安裝版內附 `HaishibaCli.cmd`。即時預覽使用 [http://127.0.0.1:47197/?live=1](http://127.0.0.1:47197/?live=1)，預覽分頁與 CLI 都需要能連到工作室所在 Windows 的本機服務。若右側面板無法連到該本機服務，可在同一台 Windows 的瀏覽器開啟。要從 CLI 掃描照片資料夾，可在啟動工作室前設定 `PHOTO_STUDIO_LIBRARY`。
+Windows 公開版內附 `HaishibaCli.cmd`。即時預覽使用 [http://127.0.0.1:47916/?live=1](http://127.0.0.1:47916/?live=1)，預覽分頁與 CLI 都需要能連到工作室所在 Windows 的本機服務。若右側面板無法連到該本機服務，可在同一台 Windows 的瀏覽器開啟。從原始碼啟動時，要從 CLI 掃描照片資料夾，可先設定 `PHOTO_STUDIO_LIBRARY`。

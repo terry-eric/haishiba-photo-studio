@@ -1,0 +1,19 @@
+Haishiba Photo Studio
+Copyright (c) 2026 terry-eric and the Haishiba contributors
+https://github.com/terry-eric/haishiba-photo-studio
+
+Original code: MIT OR Apache-2.0. Keep the copyright and applicable license
+notices. This project is independent of ArtCraft, Meta and NVIDIA.
+
+The Windows package includes the unmodified LightCraft 0.23.0 CLI.
+Copyright (c) 2026 ArtCraft Team and the LightCraft contributors.
+https://github.com/storytold/lightcraft/tree/v0.23.0
+LightCraft uses MIT OR Apache-2.0 with exceptions, including Apache-2.0 only
+for crates/segment. Its full NOTICE, license texts and font notices accompany
+the executable under runtime/lightcraft. No rights in its trademarks are granted.
+
+For presets, composition references, runtime libraries and bundled models,
+see THIRD_PARTY_NOTICES.md in the studio directory and packaging/windows/
+THIRD-PARTY.txt (第三方授權.txt in the Windows distribution). Their notices
+and license files remain applicable. Optional Meta SAM 3 and NVIDIA SegFormer
+model weights are not in this distribution. Each is subject to its own terms.

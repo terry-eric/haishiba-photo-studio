@@ -28,10 +28,11 @@ async function available() {
   }
 }
 
-function runDecoder(bytes, destination, includePreview) {
+function runDecoder(bytes, destination, includePreview, protect) {
   return new Promise((resolve, reject) => {
     const args = [worker, destination];
     if (includePreview) args.push("--camera-preview");
+    if (protect) args.push("--protect");
     const child = spawn(python, args, {
       stdio: ["pipe", "ignore", "pipe"],
       windowsHide: true,
@@ -95,7 +96,7 @@ export async function handleRaw(request, response, path) {
     if (!size) { json(response, 400, { error: "照片檔案是空的。" }); return; }
     scratch = await mkdtemp(join(runtime, "decode-"));
     pixels = join(scratch, "linear.rgb");
-    await runDecoder(Buffer.concat(chunks, size), pixels, request.headers["x-qingtone-raw-preview"] === "1");
+    await runDecoder(Buffer.concat(chunks, size), pixels, request.headers["x-qingtone-raw-preview"] === "1", request.headers["x-raw-protect"] === "1");
     const info = await stat(pixels);
     response.writeHead(200, {
       "Content-Type": "application/octet-stream",

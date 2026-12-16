@@ -35,7 +35,7 @@ const adjustmentFields = [
   ["saturation", "飽和度", -100, 100, 1, ""],
   ["hue", "色相", -180, 180, 1, "°"],
 ];
-const neutral = Object.fromEntries(adjustmentFields.map(([key]) => [key, 0]));
+const neutral = readLocalAdjustments();
 const state = {
   source: null, name: "", renderer: null, masks: [], active: null, past: [], future: [],
   view: 1, split: 0.5, compareMask: false, pick: false, overlay: false, erase: false, brushSize: 12,
@@ -70,9 +70,9 @@ function makeMask(name) {
 
 function snapshot() {
   return { ...structuredClone({ masks: state.masks, id: state.active, component: state.component,
-    global: state.global, aiDevelop: state.aiDevelop, aiStyleEnabled: state.aiStyleEnabled,
+    lcFinish: state.lcFinish, global: state.global, aiDevelop: state.aiDevelop, aiStyleEnabled: state.aiStyleEnabled,
     crop: state.crop, rotation: state.rotation, selectionFlow: state.selectionFlow }),
-    aiStyle: state.aiStyle, aiPending: state.aiPending };
+    aiStyle: state.aiStyle, aiPending: state.aiPending, rawProtect:state.source?.protect===true };
 }
 
 function remember() {
@@ -99,7 +99,7 @@ function restore(from, to, note) {
   state.masks = saved.masks;
   state.active = saved.id;
   state.component = saved.component;
-  state.global = saved.global;
+  state.lcFinish = saved.lcFinish || {}; state.global = saved.global;
   state.aiStyle = saved.aiStyle ?? state.aiStyle;
   state.aiPending = saved.aiPending ?? null;
   state.workflowPreview = null;
@@ -221,6 +221,12 @@ function addSlider(container, key, title, min, max, step, suffix, binding = null
   input.addEventListener("change", () => { sliderEdit = undefined; });
 }
 
+for (const [key, title, min] of [
+  ["foliage", "葉色去黃", 0], ["sunset", "晚霞增色", 0], ["softLight", "柔光（黑／白）", -100],
+  ["denoise", "分區降噪", 0],
+]) {
+  addSlider($("ride-sliders"), key, title, min, 100, 1, "%", { target: () => activeMask()?.adjustments, showsResult: true });
+}
 addSlider($("spatial-sliders"), "opacity", "遮色片強度", 0, 100, 1, "%", { target: activeMask, showsResult: true });
 addSlider($("spatial-sliders"), "feather", "邊緣羽化", 0, 90, 1, "%", { showsResult: true });
 for (const [key, title, min, max, unit] of [
@@ -273,6 +279,10 @@ function syncComparison() {
 function syncUI() {
   const mask = activeMask();
   const component = activeComponent(mask);
+  for (const btn of document.querySelectorAll("[data-range]")) {
+    btn.disabled=!state.source || state.busy || (state.masks.length>=MAX_MASKS && (!mask || mask.extra.length>=MAX_COMPONENTS-1));
+  }
+  $("range-edit").hidden=!component?.rangeRecipe;
   if (state.compareMask && !mask?.enabled) {
     state.compareMask = false;
     if (state.view === 2) state.view = 1;
@@ -283,7 +293,7 @@ function syncUI() {
   }
   $("open").disabled = state.busy;
   $("drop-prompt").disabled = state.busy;
-  $("export").disabled = !state.source || state.busy;
+  $("export").disabled = !state.source || state.busy; $("fc-open").disabled = $("lc-open").disabled = !state.source || state.busy; window.lcPanel?.badge();
   $("project-save").disabled = !state.file || state.busy;
   $("settings").hidden = !mask;
   $("adjustments").hidden = !mask;
@@ -569,7 +579,7 @@ async function openPhoto(file, demo = false, project = null) {
   let bitmap;
   setStatus(raw ? "正在本機解碼 RAW…" : "正在讀取照片…");
   try {
-    bitmap = await decodePhotoSource(file);
+    bitmap = await decodePhotoSource(file,!project||project.rawProtect===true);
     if (ticket !== state.loadNumber) return;
     state.renderer ??= new PhotoRenderer(preview);
     state.renderer.setSource(bitmap);
@@ -580,7 +590,7 @@ async function openPhoto(file, demo = false, project = null) {
     navigation.center = { x: 0.5, y: 0.5 };
     navigation.pan = false;
     state.name = file.name || "青池.jpg";
-    state.file = file;
+    state.file = file; state.lcFinish = project?.lcFinish || {};
     state.masks = [];
     state.active = null;
     state.past = [];
@@ -892,6 +902,7 @@ function changeTool(type) {
     remember();
     mask.type = type;
     delete mask.ai;
+    delete mask.rangeRecipe;
     mask.region = null;
     mask.strokes = [];
     mask.revision++;
@@ -910,7 +921,7 @@ async function exportPhoto() {
   try {
     const format = $("export-format").value;
     const ext = format === "png" ? "png" : "jpg";
-    const { blob, size } = await renderPhotoBlob(state.source, {
+    const { blob, size } = await window.lcPanel.full(state.source, {
       masks: visibleMasks(), rotation: state.rotation, crop: state.crop, global: activeDevelop(), format,
     });
     saveDownload(blob, `${state.name.replace(/\.[^.]+$/, "")}-灰柴.${ext}`);

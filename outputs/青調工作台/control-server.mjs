@@ -1,13 +1,15 @@
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { localControlToken } from "./control-auth.mjs";
 
-async function readCommand(request) {
+async function readCommand(request, limit = 65_536) {
   if (request.headers["content-type"] !== "application/json") throw new Error("需要 JSON 指令。");
   const chunks = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 8_192) throw new Error("指令過長。");
+    if (size > limit) throw new Error("指令過長。");
     chunks.push(chunk);
   }
   const value = JSON.parse(Buffer.concat(chunks));
@@ -16,10 +18,10 @@ async function readCommand(request) {
 }
 
 const uuid = /^[0-9a-f-]{36}$/;
-const actions = new Set(["status", "open", "analyze", "preview", "apply", "disable"]);
+const actions = new Set(["status", "open", "analyze", "preview", "apply", "disable", "inspect", "draft", "commit", "discard", "export"]);
 
-export async function createLiveControl(port, json) {
-  const secret = Buffer.from(`Bearer ${await localControlToken(port, true)}`);
+export async function createLiveControl(port, json, privateJob = null) {
+  const secret = Buffer.from(`Bearer ${privateJob?.token ?? await localControlToken(port, true)}`);
   const tabs = new Map();
   return async function control(request, response, url) {
     const session = url.searchParams.get("session");
@@ -30,6 +32,7 @@ export async function createLiveControl(port, json) {
       return json(response, sameOrigin ? 200 : 403, { enabled: sameOrigin });
     }
     if (route === "GET /control/events" && sameOrigin && uuid.test(session ?? "")) {
+      if (privateJob && privateJob.session !== session) return json(response, 403, {});
       const duplicate = tabs.has(session);
       if (!duplicate && tabs.size >= 8) return json(response, 409, { error: "已連線的工作室分頁過多。" });
       response.writeHead(200, {
@@ -53,6 +56,22 @@ export async function createLiveControl(port, json) {
       });
       return;
     }
+    if (route === "GET /control/input" && sameOrigin && privateJob && session === privateJob.session) {
+      response.writeHead(200, { "Content-Type": "application/octet-stream", "Cache-Control": "no-store" });
+      await pipeline(createReadStream(privateJob.input), response).catch(() => response.destroy());
+      return;
+    }
+    // Relay only the requested export to the waiting authenticated CLI. The tab never selects a filesystem path.
+    if (route === "POST /control/output" && sameOrigin) {
+      const pending = tabs.get(session)?.pending;
+      if (!pending?.send || pending.id !== url.searchParams.get("id")) return json(response, 404, {});
+      const size = Number(request.headers["content-length"]);
+      if (!Number.isSafeInteger(size) || size <= 0 || size > 300_000_000) return json(response, 413, {});
+      const send = pending.send;
+      pending.send = null;
+      try { await send(request, size); return json(response, 200, { ok: true }); }
+      catch { return json(response, 409, { error: "傳輸中斷。" }); }
+    }
     if (route === "POST /control/result" && sameOrigin && uuid.test(session ?? "")) {
       try {
         const { id, result, error } = await readCommand(request);
@@ -72,8 +91,9 @@ export async function createLiveControl(port, json) {
     if (route === "GET /control/sessions") return json(response, 200, { sessions: [...tabs.keys()] });
     if (route !== "POST /control/command") return json(response, 404, { error: "找不到 CLI 指令。" });
     try {
-      const { action, photo, mode } = await readCommand(request);
-      if (!actions.has(action) || (action === "open" && !/^[0-9a-f]{24}$/.test(photo ?? "")) ||
+      const { action, photo, mode } = await readCommand(request, 24 * 1024 * 1024);
+      if (action === "job-open" && !privateJob) return json(response, 403, {});
+      if ((!actions.has(action) && action !== "job-open") || (action === "open" && !/^[0-9a-f]{24}$/.test(photo ?? "")) ||
         (action === "apply" && !["all", "grade"].includes(mode))) {
         return json(response, 400, { error: "無效指令或參數。" });
       }
@@ -85,10 +105,16 @@ export async function createLiveControl(port, json) {
       const complete = (status, result) => {
         clearTimeout(timer);
         tab.pending = null;
-        if (!response.destroyed) json(response, status, result);
+        if (!response.destroyed && !response.headersSent) json(response, status, result);
       };
       const timer = setTimeout(() => complete(504, { error: "等待工作室分頁回覆逾時。" }), 150_000);
       tab.pending = { id, complete };
+      if (action === "export") tab.pending.send = async (input, size) => {
+        clearTimeout(timer);
+        response.writeHead(200, { "Content-Type": "application/octet-stream", "Content-Length": size, "Cache-Control": "no-store" });
+        try { await pipeline(input, response); }
+        finally { if (tab.pending?.id === id) tab.pending = null; }
+      };
       tab.response.write(`event: command\ndata: ${JSON.stringify({ id, action, photo, mode })}\n\n`);
     } catch (error) {
       json(response, 400, { error: error.message });

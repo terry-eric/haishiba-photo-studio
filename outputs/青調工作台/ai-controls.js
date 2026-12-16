@@ -14,7 +14,7 @@ const DEFAULT_COLOR_STRENGTH = "色彩強度：高";
 const DEFAULT_COLOR_SEPARATION = "分區調色：拉開主體與背景";
 const DEFAULT_GRADE_PROMPT = [
   "風格：自動", DEFAULT_COLOR_STRENGTH, DEFAULT_COLOR_SEPARATION,
-  "主體：自動", "背景：自動", "雪地：自動", "天空：自動", DEFAULT_SELECTION_RULE,
+  "騎旅修圖：自動", "主體：自動", "背景：自動", "雪地：自動", "天空：自動", DEFAULT_SELECTION_RULE,
 ].join("\n");
 const localColorStrength = new Map([["自然", 0.55], ["中", 1], ["高", 1.55]]);
 const gradeStyleNames = new Map(Object.entries(DEVELOP_PRESETS).map(([key, { name }]) => [name, key]));
@@ -33,11 +33,18 @@ function compileGradePrompt(input) {
   let selection;
   let strength;
   let separation;
+  let ride;
   let hasStyle = false;
   for (const line of text.split(/\r?\n/).map((value) => value.trim()).filter(Boolean)) {
-    const match = /^(選片|色彩強度|分區調色|風格|主體|背景|雪地|天空)\s*[：:]\s*(.+)$/.exec(line);
+    const match = /^(騎旅修圖|選片|色彩強度|分區調色|風格|主體|背景|雪地|天空)\s*[：:]\s*(.+)$/.exec(line);
     if (!match) throw new Error(`無法辨識「${line.slice(0, 32)}」。請用「項目：指令」格式。`);
     const [, zone, instruction] = match;
+    if (zone === "騎旅修圖") {
+      if (ride !== undefined) throw new Error("騎旅修圖請填一行。");
+      if (!["自動", "柔光去霧", "關閉"].includes(instruction)) throw new Error("騎旅修圖請填自動、柔光去霧或關閉。");
+      ride = instruction;
+      continue;
+    }
     if (zone === "選片") {
       if (selection !== undefined) throw new Error("選片請填在同一行。");
       selection = instruction;
@@ -78,7 +85,7 @@ function compileGradePrompt(input) {
     }
     rules.set(zone, { skip: instruction === "不調整", changes, instruction });
   }
-  return { text, style, rules, selection, strength, separation };
+  return { text, style, rules, selection, strength, separation, ride: ride ?? "自動" };
 }
 
 let savedGradePrompt = DEFAULT_GRADE_PROMPT;
@@ -209,7 +216,7 @@ async function softenMountainGrade(preview, regions, prompt) {
   });
 }
 
-async function separateGradeColors(preview, regions, prompt) {
+function separateGradeColors(pixels, regions, prompt) {
   const subject = regions.find(({ role }) => role === "subject");
   if (!subject) return [];
   const autoSubject = automaticZoneColor(prompt.rules.get("主體"));
@@ -226,7 +233,6 @@ async function separateGradeColors(preview, regions, prompt) {
   const backgroundAlpha = background ? decodeGradeMask(background.raster) : subjectAlpha.map((value, i) =>
     Math.round((255 - value) * (1 - (skyAlpha?.[i] ?? 0) / 255) * (1 - (snowAlpha?.[i] ?? 0) / 255)));
 
-  const pixels = await gradePreviewPixels(preview, width, height);
   const subjectColor = colorRegionStats(pixels, subjectAlpha);
   if (!subjectColor) return [];
   const landColor = colorRegionStats(pixels, backgroundAlpha);
@@ -369,6 +375,150 @@ function alignGradeToSelection(regions, subject) {
   return [primary, ...secondary];
 }
 
+// Derive ranges from the ungraded preview. Keep the original subject for framing and editing.
+function refineRideGrade(pixels, { width, height }, original, regions, prompt, style, { rawTone, natural = false } = {}) {
+  const auto = zone => (prompt.rules.get(zone)?.instruction ?? "自動") === "自動";
+  const alphaFor = role => {
+    const item = original.find(r => r.role === role);
+    return item && item.raster.width === width && item.raster.height === height
+      ? decodeGradeMask(item.raster) : null;
+  };
+  const subject = alphaFor("subject"), sky = alphaFor("sky");
+  const scene = original.find(r => r.role === "subject")?.raster.scene;
+  const rider = scene === "vehicle" || scene === "person";
+  const count = width * height;
+  const editSubject = auto("主體"), editBackground = auto("背景");
+  const pink = natural && editBackground ? new Uint8Array(count) : null;
+  let pinkArea = 0;
+  const shadow = new Uint8Array(count), leaves = new Uint8Array(count), warm = new Uint8Array(count);
+  const light = new Float32Array(count);
+  const levels = new Uint32Array(256);
+  let darkArea = 0, subjectArea = 0, brightArea = 0, leafArea = 0, yellowArea = 0, warmArea = 0;
+
+  for (let i = 0; i < count; i++) {
+    const r = pixels[i * 4] / 255, g = pixels[i * 4 + 1] / 255, b = pixels[i * 4 + 2] / 255;
+    const s = (subject?.[i] ?? 0) / 255, k = (sky?.[i] ?? 0) / 255;
+    const l = light[i] = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    levels[Math.round(l * 255)]++;
+    subjectArea += s;
+    brightArea += (1 - s) * colorRamp(0.62, 0.83, l);
+    shadow[i] = Math.round(255 * s * (1 - k) * (1 - colorRamp(0.24, 0.55, l)));
+    darkArea += shadow[i] / 255;
+
+    const mids = colorRamp(0.07, 0.22, l) * (1 - colorRamp(0.80, 0.97, l));
+    const land = scene === "trees" ? (editSubject ? s : 0) : (editBackground ? 1 - s : 0);
+    if (pink) {
+      const background = scene === "trees" && editSubject ? 1 : 1 - s;
+      const amount = background * (1 - k) * mids * colorRamp(.035, .15, r - g) *
+        colorRamp(-.025, .055, b - g) * (1 - colorRamp(.32, .58, r - g));
+      pink[i] = Math.round(255 * amount);
+      pinkArea += amount;
+    }
+    const green = land * (1 - k) * mids * colorRamp(0.03, 0.15, g - b) * colorRamp(-0.035, 0.055, g - r);
+    leaves[i] = Math.round(255 * green);
+    leafArea += green;
+    yellowArea += green * (1 - colorRamp(0.03, 0.19, g - r));
+    const orange = k * (1 - s) * mids * colorRamp(0.05, 0.19, r - b) * colorRamp(0, 0.09, r - g);
+    warm[i] = Math.round(255 * orange);
+    warmArea += orange;
+  }
+
+  const layer = (name, reason, alpha, adjustments) => ({
+    name, reason, role: "region", adjustments,
+    raster: { width, height, scene: null, data: encodeColorMask(alpha) },
+  });
+  // Saliency and hand-drawn masks may have no class. Require stronger contrast in that case.
+  const unclassified = subject && !scene;
+  const percentile = fraction => {
+    let total = 0;
+    return levels.findIndex(n => (total += n) >= count * fraction) / 255;
+  };
+  const low = percentile(0.05), high = percentile(0.95);
+  // The RAW preview is darker than an in-camera JPEG. Check a bright tail as well as its area.
+  const brightBackdrop = brightArea > count * .08 ||
+    (natural && rawTone && high > .64 && high - low > .45 && darkArea > .55 * subjectArea);
+  const backlit = auto("主體") && subjectArea > 0 && (
+    (rider && darkArea > 0.36 * subjectArea && brightBackdrop) ||
+    (unclassified && darkArea > 0.58 * subjectArea && brightArea > count * 0.16));
+  if (backlit) {
+    const i = regions.findIndex(r => r.role === "subject");
+    if (i >= 0) regions[i] = { ...regions[i], name: "逆光主體暗部",
+      reason: "只提亮主體內的暗部，避開亮面與天空。",
+      adjustments: { exposure: 0.38, shadows: 24 },
+      raster: { ...regions[i].raster, data: encodeColorMask(shadow) } };
+  }
+
+  if (natural) {
+    const flat = 1 - colorRamp(.42, .78, high - low);
+    const lift = 1 - colorRamp(.06, .31, low);
+    const mid = percentile(.5);
+    const rawLift = rawTone ? .32 * (1 - colorRamp(.24, .46, mid)) * colorRamp(.38, .65, high) : 0;
+    const develop = freshDevelop({
+      exposure: rawTone ? Math.round(20 * (rawTone.exposure + rawLift)) / 20 :
+        Math.round(20 * (.16 * (1 - colorRamp(.30, .52, mid)) - .08 * colorRamp(.91, 1, high))) / 20,
+      highlights: rawTone ? Math.round(rawTone.highlights * .68) : -Math.round(16 * colorRamp(.68, .98, high)),
+      shadows: Math.round(Math.max(8 * lift, (rawTone?.shadows ?? 0) * .45)),
+    });
+    // A display curve preserves black and white endpoints. Linear contrast clips dark clothing.
+    develop.curves[0] = [0, .25 - .032 * flat + .05 * rawLift, .506 + .09 * rawLift, .759 + .028 * flat, 1];
+    style.develop = develop;
+    style.styleName = "自然光影";
+    for (const region of regions) {
+      if (region.name === "周圍景物" && auto("背景")) {
+        region.adjustments = { exposure: -.04, highlights: -4 };
+        region.reason = "微收背景亮度，保留環境原色。";
+      } else if (region.role === "sky" && auto("天空")) {
+        region.adjustments = { exposure: -.04, highlights: -10, saturation: 5 };
+        region.reason = "輕收天空亮部，保留原有藍色。";
+      } else if (region.role === "subject" && auto("主體") && !backlit) {
+        region.adjustments = { exposure: Math.min(scene === "trees" ? .04 : .16,
+          region.adjustments.exposure ?? 0), highlights: -6, shadows: scene === "trees" ? 2 : 7 };
+        region.reason = "配合全圖曝光輕提主體，避免陰影重複提亮。";
+      }
+    }
+    if (pink && pinkArea > count * .006) regions.push(layer("粉色中間調", "只提高原有粉色的彩度，保護天空、亮部與人物。",
+      pink, { saturation: Math.round(16 * (prompt.strength ?? 1)) }));
+  }
+  const foliage = leafArea > count * 0.035 && yellowArea > leafArea * 0.26;
+  const sunset = auto("天空") && warmArea > count * 0.024;
+  const strength = prompt.strength ?? 1;
+  if (foliage || sunset) {
+    if (!natural && !prompt.style && !style.preserveGlobal) {
+      style.develop.values.temperature = 0;
+      style.develop.values.tint = 0;
+      style.develop.values.saturation = 0;
+      style.develop.hsl = freshDevelop().hsl;
+      style.styleName = "局部分色";
+    }
+    if (foliage) regions.push(layer("葉色去黃", "葉色偏黃，收黃並微提綠色，避開中性路面。",
+      leaves, { foliage: Math.round(36 * strength) }));
+    if (sunset) regions.push(layer("晚霞增色", "只加強天空中已有的紅橙色，避開主體。", warm,
+      { sunset: Math.round(40 * strength) }));
+  }
+
+  if (!subject || !auto("主體") || !auto("背景") || prompt.style === "japanese") return;
+  const hazy = rider && low > 0.22 && high - low < 0.49 && high - low > 0.12;
+  if (!hazy && prompt.ride !== "柔光去霧") return;
+  // An automatic matte portrait preset would reintroduce the lifted blacks.
+  if (!prompt.style && !style.preserveGlobal && style.develop.values.contrast < 0) {
+    style.develop.values.contrast = 0;
+    style.develop.curves = freshDevelop().curves;
+    style.styleName = "通透柔光";
+  }
+  const black = new Uint8Array(count), white = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    const s = subject[i] / 255, k = (sky?.[i] ?? 0) / 255;
+    const mids = colorRamp(0.12, 0.40, light[i]) * (1 - colorRamp(0.76, 0.96, light[i])) * (1 - k);
+    const radius = Math.hypot(((i % width) + 0.5) / width - 0.5, (Math.floor(i / width) + 0.5) / height - 0.5);
+    black[i] = Math.round(255 * mids * (1 - 0.38 * s));
+    white[i] = Math.round(255 * mids * (1 - s) * (1 - colorRamp(0.31, 0.68, radius)));
+  }
+  if (black.some(x => x > 15)) regions.push(layer("柔光去霧", "用低強度黑色柔光加深中間調，保留暗部與高光。",
+    black, { softLight: backlit ? -9 : -16 }));
+  if (white.some(x => x > 15)) regions.push(layer("背景柔光", "圓形羽化範圍扣除主體，輕提背景。",
+    white, { softLight: 7 }));
+}
+
 async function suggestPhotoGrade(source, promptText = savedGradePrompt, subject = null, options = {}) {
   const prompt = compileGradePrompt(promptText);
   const preview = options.preview ?? await photoGradePreview(source);
@@ -387,14 +537,27 @@ async function suggestPhotoGrade(source, promptText = savedGradePrompt, subject 
   const response = await fetch(url, { method: "POST", body: preview, signal: timeout(60_000) });
   const analysis = await response.json();
   if (!response.ok) throw new Error(analysis.error || "本機照片分析失敗。");
-  const style = styleForScene(analysis.scene, source.raw ? estimateRawTone(source) : null, prompt.style);
+  const rawTone = source.raw ? estimateRawTone(source) : null;
+  const style = styleForScene(analysis.scene, rawTone, prompt.style);
   const originalRegions = alignGradeToSelection(readGradeRegions(analysis.regions), subject);
   const mountain = originalRegions.some(({ role, raster }) => role === "subject" && raster.scene === "mountain");
   const naturalRegions = mountain ? await softenMountainGrade(preview, originalRegions, prompt) : originalRegions;
   const regions = applyGradePrompt(naturalRegions, prompt);
-  if (prompt.separation && style.develop.values.saturation > -100) {
-    if (prompt.style === undefined && style.develop.values.saturation > 0) style.develop.values.saturation = 0;
-    if (!mountain) regions.push(...await separateGradeColors(preview, originalRegions, prompt));
+  const separate = prompt.separation && style.develop.values.saturation > -100;
+  if (separate && !prompt.style && style.develop.values.saturation > 0) style.develop.values.saturation = 0;
+  const ride = analysis.scene !== "snow" && prompt.ride !== "關閉" && prompt.style !== "mono";
+  const base = originalRegions.find(r => r.role === "subject") ?? originalRegions.find(r => r.role === "sky");
+  if (!mountain && base && (ride || separate)) {
+    const { width, height } = base.raster;
+    const pixels = await gradePreviewPixels(preview, width, height);
+    const natural = ride && !prompt.style && ["garden", "portrait"].includes(analysis.scene);
+    if (ride) refineRideGrade(pixels, base.raster, originalRegions, regions, prompt, style, { rawTone, natural });
+    // Don't stack the old warm/cool split on top of selective HSL. Keep soft light last.
+    if (separate && !natural && !regions.some(r => r.adjustments.foliage || r.adjustments.sunset)) {
+      const colors = separateGradeColors(pixels, originalRegions, prompt);
+      const finish = regions.findIndex(r => r.adjustments.softLight);
+      regions.splice(finish < 0 ? regions.length : finish, 0, ...colors);
+    }
   }
   const subjectName = originalRegions.find(({ role }) => role === "subject")?.name ?? subject?.name ?? analysis.subjectName;
   return { ...style, prompt: prompt.text, subjectName,

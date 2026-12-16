@@ -1,3 +1,4 @@
+import {samAvailable,samHelp} from './models.mjs';
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -7,6 +8,13 @@ import { localControlToken } from "./control-auth.mjs";
 const help = `灰柴照片工作室 CLI
 用法：node cli.mjs [--port 4177] [--session ID] <指令>
   sessions              列出已連線分頁
+  edit 照片 --loop [--plan 計畫.json] [--insights] --output-dir 新資料夾
+      保持同張原圖。以 JSON Lines 輸入 patch、finish 或 exit。--insights 一次取得物件、光線、景深及畫質
+      已有分析時可改用 --reuse-insights 上次的分析資料夾，核對原圖後重用
+  edit 照片 --auto-light --output-dir 新資料夾  自動選點、布光、分區降噪與修後複查
+      [--variants] [--choose balanced|soft|focus] [--object "helmet"] [--light-from left|right|top|bottom]
+  quality --output-dir 新資料夾 照片...  畫質檢查與補光位置建議（JPG、PNG、WebP）
+  quality --plan 配對.json --output-dir 新資料夾  同構圖修前、修後與遮罩複查
   list [檔名]            列出本機照片庫的照片 ID
   open ID               在目前分頁開啟照片
   status                查看目前照片與建議
@@ -17,6 +25,13 @@ const help = `灰柴照片工作室 CLI
                         從本機照片庫開啟一張未開啟的 RAW 再預覽
   apply [all|grade]     手動套用全部建議，或只套用調色
   disable               關閉已套用的 AI 調色
+  export --mask ID --output 遮罩.png  匯出單一點陣遮罩
+  export --depth-map --output 景深.png  匯出白近黑遠的深度圖，edit 也可加 --depth-map
+  edit 照片或.qingtone --plan 指令.json --output-dir 新資料夾 [--preview-only]  獨立精修
+  inspect                查詢目前照片、全圖參數、明度和遮罩
+  draft --plan 指令.json  分割預覽自訂精修，不覆蓋目前編輯
+  commit | discard       套用或放棄目前精修預覽
+  export --output 成品.png | 預覽.jpg | 專案.qingtone  匯出預覽或目前編輯
   crop --ratio 1:1 --output-dir 資料夾 [--format png|jpeg] 照片...
                         本機批次置中裁切，預設產生無壓縮 PNG ZIP 與預覽
 `;
@@ -47,12 +62,39 @@ async function liveRequest(url, options, waitForSession) {
 
 try {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+    mask: { type: "string" }, plan: { type: "string" }, output: { type: "string" }, "preview-only": { type: "boolean" },
+    "depth-map": { type: "boolean" }, "auto-light": { type: "boolean" },
+    loop:{type:"boolean"},insights:{type:"boolean"},"reuse-insights":{type:"string"},
+    variants:{type:"boolean"}, choose:{type:"string"}, object:{type:"string",multiple:true}, "light-from":{type:"string"},
     port: { type: "string" }, session: { type: "string" }, ratio: { type: "string" },
     photo: { type: "string" }, "output-dir": { type: "string" }, "next-raw": { type: "boolean" }, format: { type: "string" }, help: { type: "boolean" },
   } });
   const [action, argument] = positionals;
+  if('reuse-insights' in values){
+    if(!values['reuse-insights']||values.insights||values.object)throw Error('請擇一使用 --insights 或 --reuse-insights 資料夾。新物件請用 --insights。');
+    values.insights=true;
+  }
+  if(values.insights&&!values.loop)throw Error("整合分析需搭配 --loop");
+  if(values.loop&&(action!=='edit'||positionals.length!==2||Object.keys(values).some(k=>!['plan','output-dir','loop','insights','reuse-insights','object'].includes(k))))throw Error("--loop 只支援 edit 照片、--plan、--insights、--reuse-insights、--object 和 --output-dir");
+  if(values["auto-light"] && (action!=="edit" || values.plan || !argument || /\.qingtone$/i.test(argument)))throw Error("--auto-light 只支援 edit 原始照片，請勿同時指定 --plan 或專案。");
+  if(!values['auto-light']&&(['variants','choose','light-from'].some(k=>k in values)||values.object&&!values.insights))throw Error('版本需要 --auto-light，物件需要 --insights 或 --auto-light');
+  if('choose' in values&&(!values.variants||!['balanced','soft','focus'].includes(values.choose)))throw Error('--choose 需要 --variants 及 balanced、soft 或 focus');
+  if('light-from' in values&&!['left','right','top','bottom'].includes(values['light-from']))throw Error('未知的光源方向');
+  if(values.object?.length && !samAvailable())throw Error(samHelp);
+  if(values.object?.length>8||values.object?.some(s=>!s.trim()||s.length>100))throw Error('--object 最多八個，每個 1 至 100 字');
   const port = Number(values.port ?? process.env.PHOTO_STUDIO_PORT ?? 4177);
+  if (values["depth-map"] && !["edit","export"].includes(action)) throw Error("--depth-map 僅適用於 edit 或 export。");
   if (values.help || !action) console.log(help);
+  else if (action === "quality") {
+    if (Object.keys(values).some(k=>!["output-dir","plan"].includes(k))) throw Error("quality 支援 --output-dir 和 --plan。");
+    const {runQuality}=await import("./quality.mjs");
+    await runQuality(positionals.slice(1),values["output-dir"],values.plan);
+  }
+  else if (["edit","inspect","draft","commit","discard","export"].includes(action)) {
+    const { runEditCli } = await import("./edit-cli.mjs");
+    const result = await runEditCli({ action, argument, values, port, liveRequest });
+    if(!values.loop)console.log(JSON.stringify(result, null, 2));
+  }
   else if (action === "crop") {
     const photos = positionals.slice(1);
     if (!values.ratio || !values["output-dir"] || !photos.length || values.photo || values["next-raw"] || values.session || values.port) {

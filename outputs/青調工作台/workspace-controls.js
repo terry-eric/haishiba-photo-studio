@@ -288,6 +288,18 @@ gradePromptInput.maxLength = GRADE_PROMPT_MAX_LENGTH;
 gradePromptInput.value = savedGradePrompt;
 $("grade-prompt-styles").textContent = `風格可填自動、${Array.from(gradeStyleNames.keys()).join("、")}。`;
 
+const rideMode = $("ride-mode");
+function syncRideMode() {
+  const setting = gradePromptInput.value.match(/^\s*騎旅修圖\s*[：:]\s*(\S+)\s*$/m);
+  rideMode.value = setting?.[1] ?? "自動";
+}
+syncRideMode();
+rideMode.onchange = () => {
+  const lines = gradePromptInput.value.split(/\r?\n/).filter(line => !/^\s*騎旅修圖\s*[：:]/.test(line));
+  gradePromptInput.value = [...lines, "騎旅修圖：" + rideMode.value].join("\n");
+  gradePromptInput.oninput();
+};
+
 function gradePromptNeedsReview(suggestion) {
   return Boolean(suggestion) && (suggestion.prompt ?? DEFAULT_GRADE_PROMPT) !== savedGradePrompt;
 }
@@ -298,6 +310,7 @@ function saveGradePrompt(input) {
   try { prompt = compileGradePrompt(input).text; }
   catch (error) { gradePromptStatus.textContent = error.message; return; }
   gradePromptInput.value = savedGradePrompt = prompt;
+  syncRideMode();
   const next = gradePromptNeedsReview(currentPhotoSuggestion()) ? "。按「更新 AI 建議」可重新分析這張照片" : "";
   try {
     localStorage.setItem(GRADE_PROMPT_KEY, prompt);
@@ -309,7 +322,7 @@ function saveGradePrompt(input) {
   if (typeof syncBatchControls === "function") syncBatchControls();
 }
 
-gradePromptInput.oninput = () => { gradePromptStatus.hidden = true; };
+gradePromptInput.oninput = () => { syncRideMode(); gradePromptStatus.hidden = true; };
 $("grade-prompt-save").onclick = () => saveGradePrompt(gradePromptInput.value);
 $("grade-prompt-reset").onclick = () => saveGradePrompt(DEFAULT_GRADE_PROMPT);
 window.addEventListener("storage", (event) => {
@@ -318,6 +331,7 @@ window.addEventListener("storage", (event) => {
     const prompt = compileGradePrompt(event.newValue ?? "").text;
     if (gradePromptInput.value === savedGradePrompt) gradePromptInput.value = prompt;
     savedGradePrompt = prompt;
+    syncRideMode();
     syncGradeControls();
     if (typeof syncBatchControls === "function") syncBatchControls();
   } catch { /* Keep the last valid default for this tab. */ }
@@ -341,6 +355,11 @@ function framedPhotoCrop(suggestion) {
 }
 
 function syncGradeControls() {
+  const precision = Boolean(state.workflowPreview?.precision);
+  $("precision-commit").hidden = $("precision-discard").hidden = !precision;
+  $("undo").hidden = $("redo").hidden = precision;
+  if (precision) $("export").disabled = $("project-save").disabled = true;
+  else if (!state.busy) { $("export").disabled = !state.source; $("project-save").disabled = !state.file; }
   const available = location.protocol !== "file:";
   const waiting = gradeRequest?.source === state.source;
   const suggestion = currentPhotoSuggestion();
@@ -381,6 +400,11 @@ function syncGradeControls() {
   if (plan.hidden) plan.open = false;
   const regions = suggestion?.regions ?? [];
   const lines = regions.map(({ name, reason }) => `${name}｜${reason}`);
+  const slots = MAX_MASKS - state.masks.filter(mask => !mask.aiGrade).length;
+  if (lines.length > slots) {
+    lines.splice(slots);
+    lines.push("手動遮色片已占用部分名額，剩餘 " + (regions.length - slots) + " 項不會套用。");
+  }
   const list = $("ai-grade-regions");
   const content = regions.length ? lines : ["這份建議沒有局部遮色片。"];
   if (list.textContent !== content.join("")) list.replaceChildren(...content.map((description) => {
@@ -803,6 +827,7 @@ async function openProject(file, photoKey = null) {
     if (project?.format !== "qingtone-edit" || project.version !== 1 || !encoded) {
       throw new Error("請選擇灰柴照片工作室的 .qingtone 編輯檔。");
     }
+    if (project.masks?.length > MAX_MASKS) throw new Error(`此裝置支援 ${MAX_MASKS} 層，無法載入全部遮罩。`);
     const type = encoded[1].toLowerCase();
     if (!isRawName(filename) && !["image/jpeg", "image/png", "image/webp", "image/avif"].includes(type)) {
       throw new Error("編輯檔裡的照片格式不受支援。");

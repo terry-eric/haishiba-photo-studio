@@ -13,6 +13,7 @@ let liveDelay = 250;
 function livePhotoStatus() {
   const suggestion = currentPhotoSuggestion();
   return {
+    precisionDraft: Boolean(state.workflowPreview?.precision),
     photo: state.source ? state.name : null,
     crop: state.crop, view: state.workflowPreview ? "建議預覽" : ["原圖", "調色", "分割"][state.view],
     aiApplied: state.aiStyleEnabled, suggestionReady: Boolean(state.aiPending),
@@ -70,11 +71,15 @@ async function reviewLivePhoto(ratio, photo) {
   return { ...livePhotoStatus(), review: { ratio, width, height } };
 }
 
-async function livePhotoCommand({ action, photo, mode }) {
+async function livePhotoCommand({ id, action, photo, mode }) {
   if (action === "status") return livePhotoStatus();
   if (state.busy || state.pointer || gradeRequest?.source === state.source || $("library").open) {
     throw new Error("工作室正在操作照片，請完成目前操作後再試。");
   }
+  if (["job-open","draft","inspect","commit","discard","export"].includes(action)) {
+    return runPlanCommand(action, mode, liveSession, id);
+  }
+  if (state.workflowPreview?.precision) throw Error("請先用 commit 或 discard 結束精修預覽。");
   if (action === "open") await openLivePhoto(photo);
   if (action === "preview" && typeof mode === "string" && mode.startsWith("review:")) return reviewLivePhoto(mode.slice(7), photo);
   if (!state.source) throw new Error("請先開啟照片。");
@@ -103,6 +108,7 @@ async function livePhotoCommand({ action, photo, mode }) {
 
 function liveSessionId() {
   if (liveSession) return liveSession;
+  if (/^#edit=[0-9a-f-]{36}$/.test(location.hash)) return liveSession = location.hash.slice(6);
   try {
     liveSession = sessionStorage.getItem(LIVE_SESSION_KEY) || crypto.randomUUID();
     sessionStorage.setItem(LIVE_SESSION_KEY, liveSession);
@@ -163,6 +169,7 @@ function connectLiveStream() {
       catch (error) { answer = { error: error.message }; }
       finally { liveCommand = false; }
     }
+    if (command.action === "export" && !answer.error) return;
     await fetch(`./control/result?session=${session}`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: command.id, ...answer }),
     }).catch(() => {});

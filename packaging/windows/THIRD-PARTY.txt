@@ -3,7 +3,10 @@
 程式內引用的調色預設、構圖 Skill 與 CLIP
   請見 outputs/studio/THIRD_PARTY_NOTICES.md 與同目錄的授權檔。
 
-Windows 安裝版另隨附下列元件
+Windows 公開版另隨附下列元件
+  Depth Anything V2 Small（Apache 2.0，onnx-community 轉換版，僅在本機估算相對遠近）
+  https://huggingface.co/onnx-community/depth-anything-v2-small
+  詳見 outputs/studio/LICENSE-Depth-Anything-V2.txt。
   Node.js 24.18.0 — https://nodejs.org/dist/v24.18.0/
      授權與隨附的第三方聲明見 licenses/NODE-LICENSE.txt。
   CPython 3.14.10 Windows embeddable — https://www.python.org/downloads/release/python-31410/
@@ -36,9 +39,19 @@ Windows 安裝版另隨附下列元件
   原始模型：https://huggingface.co/nvidia/segformer-b0-finetuned-ade-512-512
   Xenova ONNX 轉檔：https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/tree/d3e5499fa8701ff0453ca940a8dfeae39b2f1504
   上游與轉檔模型卡收錄於 licenses/SegFormer-*-model-card.md。
-  選裝後，模型用於 AI 遮色片與自動調色的場景分區。
+  模型權重未隨附。選裝後，模型用於 AI 遮色片與自動調色的場景分區。
 
 Windows 先決條件
   Microsoft Visual C++ v14 Redistributable（x64）
      若系統缺少已驗證版本，安裝程式從 Microsoft 下載原廠套件。
      https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/
+
+公開版附加元件
+  本版直接使用內附的 LightCraft 0.23.0 命令列程式，不含其桌面介面。
+  來源 https://github.com/storytold/lightcraft/releases/tag/v0.23.0
+  程式授權與隨附聲明位於 runtime/lightcraft 下的 LICENSE-APACHE、LICENSE-MIT、NOTICE、FONT-LICENCES.txt 及各 OFL 文件。
+  Meta SAM 3 模型及詞表未隨附，選裝後只用於本機分割，採用 SAM License。
+  完整條款位於 licenses/SAM-LICENSE.txt
+  https://github.com/facebookresearch/sam3/blob/main/LICENSE
+  選裝工具會比對 LightCraft v0.23.0 指定的三個 SHA-256。
+  原版灰柴的第三方元件聲明如上。本整合包為 Windows 可攜資料夾，未使用 Inno Setup 產生安裝程式，也不會下載或安裝系統元件。

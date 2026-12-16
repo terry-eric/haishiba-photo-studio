@@ -23,7 +23,7 @@ const SCENE_GROUPS = [
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 const modelFile = { sky: join(runtime, "sky.onnx"), researchSky: join(runtime, "segformer-research.onnx"), subject: join(runtime, "subject.onnx"),
-  portableSubject: join(runtime, "u2netp.onnx") };
+  portableSubject: join(runtime, "u2netp.onnx"), depth: join(runtime, "depth-v2-small.onnx") };
 const models = new Map();
 let recentPhoto = null;
 const clamp = (value, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, value));
@@ -36,10 +36,10 @@ export async function segmentationStatus() {
     return { sky: false, subject: false, saliency: false };
   }
   const checks = await Promise.all(Object.values(modelFile).map((path) => access(path).then(() => true, () => false)));
-  const [localSky, researchSky, standardSubject, portableSubject] = checks;
+  const [localSky, researchSky, standardSubject, portableSubject, depth] = checks;
   const sky = localSky || researchSky;
   const saliency = standardSubject || portableSubject;
-  return { sky, researchSky, subject: sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
+  return { sky, researchSky, depth, subject: sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
 }
 
 function loadModel(kind) {
@@ -65,6 +65,37 @@ function channelInput(rgb, peak = 255) {
     }
   }
   return result;
+}
+
+// Keep only one result in memory. The model returns relative inverse depth, not metres.
+let lastDepth;
+export async function estimateDepth(photo) {
+  const key = createHash("sha256").update(photo).digest("hex");
+  if (key === lastDepth?.key) return lastDepth.map;
+  const sharp = requireRuntime("sharp");
+  const ort = requireRuntime("onnxruntime-node");
+  const image = sharp(photo, { limitInputPixels: 50_000_000 }).rotate().removeAlpha().toColourspace("srgb");
+  const info = await image.metadata();
+  const {width:w, height:h} = info.autoOrient ?? info;
+  // Preserve framing, align ViT patches and bound quadratic attention memory for panoramas.
+  const scale = Math.min(518 / Math.min(w,h), 798 / Math.max(w,h));
+  const aligned = n => Math.max(14, Math.round(n*scale/14)*14);
+  const width = aligned(w), height = aligned(h);
+  const pixels = await image.resize(width,height,{fit:"fill",kernel:"cubic"}).raw().toBuffer();
+  const session = await loadModel("depth");
+  const tensor = new ort.Tensor("float32", channelInput(pixels), [1,3,height,width]);
+  const {predicted_depth: output} = await session.run({pixel_values:tensor});
+  const values = output.data;
+  if (output.dims.join() !== [1,height,width].join() || !values.every(Number.isFinite))
+    throw Error("無效的深度圖。");
+  const sorted = values.slice().sort();
+  const lo = sorted[Math.floor(values.length*.002)], hi = sorted[Math.floor(values.length*.998)];
+  if (hi - lo < 1e-5) throw Error("無法分辨照片中的遠近。");
+  const bytes = Buffer.alloc(values.length);
+  for (let i=0; i<values.length; i++) bytes[i] = Math.round(255*clamp((values[i]-lo)/(hi-lo)));
+  const map = {width,height,data:bytes.toString("base64"), source:"depth-anything-v2-small"};
+  lastDepth = {key,map};
+  return map;
 }
 
 function foregroundProbability(output, portable) {
@@ -103,6 +134,41 @@ function modelProbability(output, labels = null) {
   return { probability, width, height };
 }
 
+// A connected, confident person near a third or the centre can matter more than a canopy.
+// Use the existing logits. Reject isolated detections and bystanders along the frame edges.
+function prominentWalker(output, person) {
+  const [, channels, height, width] = output.dims;
+  const count = width * height, offset = person.classes[0] * count;
+  const core = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    const cutoff = output.data[offset + i] - 1.1;
+    let label = 0;
+    for (; label < channels; label++) {
+      if (label !== person.classes[0] && output.data[label * count + i] > cutoff) break;
+    }
+    core[i] = Number(label === channels);
+  }
+  const queue = new Int32Array(count);
+  for (let i = 0; i < count; i++) {
+    if (!core[i]) continue;
+    let end = 0, sumX = 0, bottom = 0;
+    const add = j => { if (core[j]) { core[j] = 0; queue[end++] = j; } };
+    add(i);
+    for (let head = 0; head < end; head++) {
+      const j = queue[head], x = j % width;
+      sumX += x + .5;
+      bottom = Math.max(bottom, Math.floor(j / width));
+      if (x) add(j - 1);
+      if (x + 1 < width) add(j + 1);
+      if (j >= width) add(j - width);
+      if (j + width < count) add(j + width);
+    }
+    if (end >= count * .002 && bottom - Math.floor(i / width) + 1 >= height * .09 &&
+        Math.abs(sumX / end / width - .5) < .29) return true;
+  }
+  return false;
+}
+
 function sceneSubject(output, preferred) {
   const [, channels, height, width] = output.dims;
   const count = width * height;
@@ -127,6 +193,9 @@ function sceneSubject(output, preferred) {
     const score = group.priority * area.weighted * (group.name === preferred ? 2.5 : 1);
     if (score > highest) { highest = score; best = group; }
   }
+  const person = groups.get(12);
+  if (best?.name === "trees" && areas.get(person).count >= count * person.minimum &&
+      prominentWalker(output, person)) return person;
   return best;
 }
 
@@ -267,9 +336,15 @@ function encodeRegion(mask, guide, scene, coverage = rasterCoverage(mask)) {
   return { width, height, data: Buffer.from(mask).toString("base64"), coverage, scene };
 }
 
-export async function segmentPhoto(kind, bytes, { sky, researchSky, saliency, portableSubject, semanticFirst = false }) {
+export async function segmentPhoto(kind, bytes, { sky, researchSky, saliency, portableSubject, semanticFirst = false, target = null }) {
   const { predict, guidePixels } = await photoAnalysis(bytes);
   const skyModel = researchSky ? "researchSky" : "sky";
+  if (kind === "subject" && target) {
+    const group = SCENE_GROUPS.find(g => g.name === target);
+    if (!sky || !group) throw new Error("無法選取指定類別。");
+    const logits = await predict(skyModel);
+    return encodeRegion(rasterize(modelProbability(logits, group.classes), guidePixels, kind), guidePixels, group.name);
+  }
   if (kind === "subject" && sky && (semanticFirst || !saliency)) {
     const logits = await predict(skyModel);
     const group = sceneSubject(logits);

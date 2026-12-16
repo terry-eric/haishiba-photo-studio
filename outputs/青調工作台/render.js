@@ -1,6 +1,12 @@
 "use strict";
 
-const MAX_MASKS = 8;
+// Each layer uses 20 vec4 uniforms (four components + local controls).
+const MAX_MASKS = (() => {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const vectors = gl?.getParameter(gl.MAX_FRAGMENT_UNIFORM_VECTORS) ?? 0;
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return vectors >= 352 ? 16 : 8;
+})();
 const COMPONENT_SLOTS = MAX_MASKS * MAX_COMPONENTS;
 const SHAPE_CODE = { rect: 1, ellipse: 2, linear: 3, brush: 4, color: 5, light: 6, "ai-sky": 4, "ai-subject": 4, "ai-region": 4 };
 const vertexSource = `#version 300 es
@@ -28,7 +34,7 @@ uniform float aspect, split, rawGain;
 uniform vec4 crop;
 uniform vec4 shape[SLOTS], geometry[SLOTS], colorKey[SLOTS];
 uniform vec4 lightShape[SLOTS];
-uniform vec4 maskProps[LIMIT], tone[LIMIT], colorEdit[LIMIT];
+uniform vec4 maskProps[LIMIT], tone[LIMIT], colorEdit[LIMIT], localEffects[LIMIT];
 uniform vec4 globalTone, globalColor, curveMid[4], curveEnd;
 uniform vec3 hueBands[8];
 
@@ -174,6 +180,32 @@ vec3 displayGrade(vec3 linearColor) {
   return linearize(rgbFromHSL(parts));
 }
 
+// Edge-aware chroma and luminance filtering in source pixels. The original
+// reference remains untouched for the comparison divider and mask selection.
+vec3 cleanRegion(vec3 src,vec2 pos,float strength){
+  const vec3 yAxis=vec3(0.2126,0.7152,0.0722);
+  vec2 stepUV=1.0/vec2(textureSize(photo,0));
+  vec3 center=sqrt(max(src,vec3(0.0)));
+  float y=dot(center,yAxis);
+  vec3 sum=center;
+  float total=1.0;
+  float range=0.018+strength*0.025;
+  for(int j=-2;j<=2;j++)for(int i=-2;i<=2;i++){
+    if((i==0&&j==0)||i*i+j*j>5)continue;
+    vec3 s=textureLod(photo,pos+vec2(float(i),float(j))*stepUV,0.0).rgb;
+    vec3 v=sqrt(max(rawSource?s*rawGain:linearize(s),vec3(0.0)));
+    vec3 diff=v-center;
+    float dy=dot(diff,yAxis);
+    float w=exp(-0.21*float(i*i+j*j)-dy*dy/(range*range)-dot(diff,diff)*37.0);
+    sum+=v*w;total+=w;
+  }
+  vec3 diff=sum/total-center;
+  float smoothArea=smoothstep(2.1,6.7,total);
+  float rate=strength*(0.42+0.58*smoothArea);
+  vec3 result=max(vec3(0.0),center+rate*(diff-vec3(dot(diff,yAxis))*(0.68-0.31*smoothArea)));
+  return result*result;
+}
+
 void main() {
   vec2 point = sourcePoint(uv);
   vec4 inputPixel = texture(photo, point);
@@ -184,21 +216,49 @@ void main() {
     pixel = vec4(reference, inputPixel.a);
     return;
   }
+  float nr=0.0;
+  for(int i=0;i<LIMIT;i++){
+    if(i>=count)break;
+    if(maskProps[i].w<=0.0||maskProps[i].x<=0.0||(before&&i==compareIndex))continue;
+    nr=max(nr,maskProps[i].x*maskProps[i].w*maskCoverage(i,point,reference));
+  }
+  if(nr>0.001)sourceLinear=cleanRegion(sourceLinear,point,nr);
   vec3 corrected = grade(sourceLinear, globalTone, globalColor);
   if (!rawSource) corrected = displayGrade(corrected);
   float overlay = 0.0;
+  vec4 effects = vec4(0.0);
   for (int i = 0; i < LIMIT; i++) {
     if (i >= count) break;
     if (before && i == compareIndex) continue;
     float strength = maskProps[i].x;
     if (strength == 0.0 && i != overlayIndex) continue;
     float selected = maskCoverage(i, point, reference);
-    if (i == overlayIndex) overlay = selected;
+    if (viewMode == 3 && i == overlayIndex) { pixel = vec4(vec3(selected*strength),1.0); return; } if (i == overlayIndex) overlay = selected;
     float amount = selected * strength;
+    effects += amount * localEffects[i];
     if (amount > 0.0) corrected = mix(corrected, grade(corrected, tone[i], colorEdit[i]), amount);
   }
   if (rawSource) corrected = displayGrade(rawPresentation(corrected));
-  pixel = vec4(mix(encode(corrected), vec3(1.0, 0.30, 0.34), overlay * 0.52), inputPixel.a);
+  // Mix local colors in display space after RAW roll-off, then finish with soft light.
+  vec3 result = encode(corrected);
+  effects = min(effects, vec4(1.0));
+  if (effects.x + effects.y > 0.0) {
+    vec3 hsl = hslFromRGB(result);
+    float h = hsl.x * 360.0;
+    float chroma = smoothstep(0.05, 0.23, hsl.y);
+    float leaves = effects.x * chroma * smoothstep(43.0, 62.0, h) * (1.0 - smoothstep(127.0, 160.0, h));
+    float yellow = 1.0 - smoothstep(62.0, 96.0, h);
+    float warm = effects.y * chroma * (1.0 - smoothstep(24.0, 42.0, abs(mod(h + 160.0, 360.0) - 180.0)));
+    hsl.x = fract(hsl.x + (leaves * yellow * 21.0 - warm * smoothstep(28.0, 55.0, h) * step(h, 60.0) * 5.0) / 360.0);
+    hsl.y = clamp(hsl.y * (1.0 + leaves * mix(0.32, -0.28, yellow) + warm * 0.46 * (1.0 - hsl.y)), 0.0, 1.0);
+    result = rgbFromHSL(hsl);
+  }
+  if (effects.z > 0.0) result = mix(result, result * result, effects.z);
+  if (effects.w > 0.0) {
+    vec3 lift = mix(((16.0 * result - 12.0) * result + 4.0) * result, sqrt(result), step(vec3(0.25), result));
+    result = mix(result, lift, effects.w);
+  }
+  pixel = vec4(mix(result, vec3(1.0, 0.30, 0.34), overlay * 0.52), inputPixel.a);
 }`;
 
 function compileShader(gl, type, source) {
@@ -243,7 +303,7 @@ class PhotoRenderer {
     this.uniforms = {};
     const names = ["photo", "brushes", "count", "viewMode", "overlayIndex", "compareIndex", "aspect", "split", "rawSource", "rawGain",
       "crop", "rotation", "shape[0]", "geometry[0]", "colorKey[0]", "lightShape[0]", "maskProps[0]",
-      "tone[0]", "colorEdit[0]", "globalTone", "globalColor", "curveMid[0]", "curveEnd", "hueBands[0]"];
+      "tone[0]", "colorEdit[0]", "localEffects[0]", "globalTone", "globalColor", "curveMid[0]", "curveEnd", "hueBands[0]"];
     for (const name of names) this.uniforms[name] = gl.getUniformLocation(this.program, name);
     this.photo = gl.createTexture();
     this.brushes = gl.createTexture();
@@ -371,10 +431,11 @@ class PhotoRenderer {
     const maskProps = new Float32Array(MAX_MASKS * 4);
     const tone = new Float32Array(MAX_MASKS * 4);
     const edit = new Float32Array(MAX_MASKS * 4);
+    const effects = new Float32Array(MAX_MASKS * 4);
     for (const [index, mask] of masks.entries()) {
       const offset = index * 4;
       const components = [mask, ...mask.extra];
-      maskProps.set([mask.enabled ? mask.opacity / 100 : 0, components.length, Number(mask.invert), 0], offset);
+      maskProps.set([mask.enabled ? mask.opacity / 100 : 0, components.length, Number(mask.invert), (mask.adjustments.denoise||0)/100], offset);
       for (const [part, component] of components.entries()) {
         const slot = index * MAX_COMPONENTS + part;
         const partOffset = slot * 4;
@@ -394,6 +455,8 @@ class PhotoRenderer {
       }
       tone.set(this.toneVector(mask.adjustments), offset);
       edit.set(this.colorVector(mask.adjustments), offset);
+      const { foliage = 0, sunset = 0, softLight = 0 } = mask.adjustments;
+      effects.set([foliage / 100, sunset / 100, Math.max(0, -softLight / 100), Math.max(0, softLight / 100)], offset);
     }
     // Browsers can downscale the drawing buffer for large canvases.
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -414,6 +477,7 @@ class PhotoRenderer {
     gl.uniform4fv(this.uniforms["maskProps[0]"], maskProps);
     gl.uniform4fv(this.uniforms["tone[0]"], tone);
     gl.uniform4fv(this.uniforms["colorEdit[0]"], edit);
+    gl.uniform4fv(this.uniforms["localEffects[0]"], effects);
     gl.uniform4fv(this.uniforms.globalTone, this.toneVector(global.values));
     gl.uniform4fv(this.uniforms.globalColor, this.colorVector(global.values));
     gl.uniform4fv(this.uniforms["curveMid[0]"], global.curves.flatMap((curve) => curve.slice(0, 4)));

@@ -129,7 +129,13 @@ function readComponent(input) {
   }
   if (result.type.startsWith("ai-")) {
     const raster = readAiRaster(input.ai);
-    if (raster) result.ai = raster;
+    if (raster) {
+      result.ai = raster;
+      if (input.rangeRecipe && typeof rangeEngine !== "undefined") {
+        const recipe=rangeEngine.recipe(input.rangeRecipe);
+        if (recipe) result.rangeRecipe=recipe;
+      }
+    }
     else result.type = "rect";
   }
   for (const key of ["feather", "tolerance", "colorFeather"]) {
@@ -163,28 +169,35 @@ function readAiRaster(input) {
   return { width, height, data, scene };
 }
 
+function readLocalAdjustments(values) {
+  return { ...readDevelop({ values }).values,
+    denoise: numberIn(values?.denoise, [0, 100], 0),
+    foliage: numberIn(values?.foliage, [0, 100], 0),
+    sunset: numberIn(values?.sunset, [0, 100], 0),
+    softLight: numberIn(values?.softLight, [-100, 100], 0) };
+}
+
 function readMask(input, id) {
   return {
-    ...readComponent(input), id,
+    ...readComponent(input), id, lcFinish: input?.lcFinish || {},
     name: typeof input?.name === "string" && input.name.trim() ? input.name.trim().slice(0, 50) : `遮色片 ${id}`,
     enabled: input?.enabled !== false,
     opacity: numberIn(input?.opacity, [0, 100], 100),
     invert: input?.invert === true,
     aiGrade: input?.aiGrade === true,
-    adjustments: readDevelop({ values: input?.adjustments }).values,
+    adjustments: readLocalAdjustments(input?.adjustments),
     extra: Array.isArray(input?.extra) ? input.extra.slice(0, MAX_COMPONENTS - 1).map(readComponent) : [],
   };
 }
 
 function readGradeRegions(input) {
   if (!Array.isArray(input)) return [];
-  // Three analysis regions plus two subject/background color regions.
-  return input.slice(0, 5).flatMap((region) => {
+  return input.slice(0, MAX_MASKS).flatMap((region) => {
     const { role, name, reason, raster, adjustments } = region ?? {};
     const ai = readAiRaster(raster);
     if (!ai || !["subject", "region", "sky"].includes(role) || typeof name !== "string" || typeof reason !== "string") return [];
     return [{ role, name: name.slice(0, 30), reason: reason.slice(0, 120), raster: ai,
-      adjustments: readDevelop({ values: adjustments }).values }];
+      adjustments: readLocalAdjustments(adjustments) }];
   });
 }
 
