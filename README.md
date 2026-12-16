@@ -31,6 +31,17 @@ Windows 套件內附 Node.js、Python、RAW 解碼器、U²-NetP、CLIP、Depth 
 
 App 的「構圖 Skill 與來源」內附 Photo Composition Critic 原文及 MIT 授權。更多來源見[第三方授權與來源](outputs/青調工作台/THIRD_PARTY_NOTICES.md)。
 
+## Codex 修圖 Skill
+
+[灰柴修圖 Skill](skills/haishiba-photo-studio/SKILL.md) 可搭配本機工作室進行分步調色、局部遮罩和版本比較。這份 Skill 隨原始碼提供，與 Windows 程式分開安裝。
+
+在有完整儲存庫的電腦上，將 [`skills/haishiba-photo-studio`](skills/haishiba-photo-studio) 整個資料夾（含 `references`）複製到 Codex 的 skills 目錄，預設為 `~/.codex/skills/`。若已有同名個人版，先比對內容，保留自己的設定。重新啟動 Codex，指定照片與灰柴安裝位置即可使用。
+
+- **一般調色**　「用灰柴把這張修得更有深度，保留白毛細節。」會沿用現場光向。
+- **模擬打光**　「只幫這張從右上方加一道窗光，跟原版並排。」會另存標明模擬打光的版本。
+
+模擬打光在 Skill 中預設關閉，只接受當次明確指定的照片或批次。此設定只影響助手的修圖流程，工作室內的手動工具和自動調色功能維持原有行為。
+
 ## 從原始碼建置 Windows 公開版
 
 使用 PowerShell 7、Node.js 24 與 npm、.NET Framework x64 編譯器。在儲存庫根目錄執行以下命令。建置腳本只複製列出的應用程式檔案，從上游取得相依套件，輸出至 `work/windows-build/release`。重建時可指定空的 `-OutputDirectory`。已驗證的相同相依套件快取可用 `-RuntimeFrom` 指定，內容指紋不符就停止。一般建置不需要此參數。
