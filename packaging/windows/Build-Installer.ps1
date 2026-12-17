@@ -1,6 +1,6 @@
 # PowerShell 7+, x64. With no parameters builds the portable Windows release.
 param(
-    [ValidateSet('0.2.1')][string]$Version = '0.2.1',
+    [ValidateSet('0.2.2')][string]$Version = '0.2.2',
     [string]$Iscc,
     [string]$RuntimeFrom,
     [string]$OutputDirectory

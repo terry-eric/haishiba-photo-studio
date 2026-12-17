@@ -34,7 +34,7 @@ export function lightPlan(photo,lighting,metrics,light){
  const layers=[
  ...(local?[
  {name:'自動補光 · 柔光',mask:spot(radius,70,{luminance:[0,.025,.61,.88]}),adjustments:{exposure:fill,temperature:Math.round(4*scale),saturation:Math.round(3*scale)}},
- {name:'主體層次',mask:spot(.4,48,{luminance:[.014,.08,.35,.61],combine:[{op:'intersect',source:'subject',feather:10}]}),adjustments:{exposure:round(clip((110-focus)/240,.04,.29)*scale),shadows:Math.round(8*scale),saturation:Math.round(2*scale)}},
+ {name:'主體層次',mask:spot(.4,48,{luminance:[.014,.08,.35,.61],combine:[{op:'intersect',source:'subject',feather:0}]}),adjustments:{exposure:round(clip((110-focus)/240,.04,.29)*scale),shadows:Math.round(8*scale),saturation:Math.round(2*scale)}},
  {name:'外圍收光',mask:spot(.52,100,{invert:true}),adjustments:{exposure:round((night?-.19:-.28)*scale),saturation:Math.round(-4*scale),temperature:Math.round(-3*scale)}},
  ]:[]),
  {name:'亮部保護',mask:{source:'all',luminance:[.54,.85,1,1],feather:9},adjustments:{highlights:high?-24:-10,exposure:high?-.15:-.04,temperature:4}},

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 const runtime = fileURLToPath(new URL("../../work/qingtone-ai/", import.meta.url));
 const requireRuntime = createRequire(join(runtime, "package.json"));
 const MODEL_INPUT = 512;
-const MASK_EDGE = 768;
+const MASK_EDGE = 960;
 const SKY_CLASS = 2;
 // Class IDs from the pinned SegFormer ADE20K model's config.json.
 const SCENE_GROUPS = [
@@ -296,12 +296,114 @@ function refineEdges(probability, rgb, width, height, kind) {
   return probability.map((value, i) => clamp(0.48 * value + 0.52 * (slope[i] * guide[i] + offset[i])));
 }
 
+// The model predicts a coarse matte. At its boundary, estimate foreground and
+// background colours from nearby, confident pixels. A luminance guide alone
+// cannot distinguish two different colours with the same brightness.
+const edgeSamples = [];
+for (const radius of [1, 2, 4, 6, 9, 13, 18]) {
+  for (let k = 0; k < 12; k++) {
+    const angle = k * Math.PI / 6;
+    edgeSamples.push({dx: Math.round(radius * Math.cos(angle)), dy: Math.round(radius * Math.sin(angle)), penalty: 4 * radius ** 2});
+  }
+}
+
+// Thin openings can be assigned to the object with high confidence. Only
+// discount a coloured patch if it is common just outside the selection and
+// rare in the surrounding object. Similar colours on both sides are ambiguous.
+function gapEvidence(i, rgb, probability, width, height) {
+  const j = 3 * i, r = rgb[j], g = rgb[j+1], b = rgb[j+2];
+  const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+  if (chroma < 26) return 0;
+  const x = i % width, y = (i / width) | 0;
+  let fg = 0, bg = 0, fgMatch = 0, bgMatch = 0, closest = Infinity;
+  for (let yy = Math.max(y - 36, 0); yy <= Math.min(height - 1, y + 36); yy += 4) {
+    for (let xx = Math.max(x - 36, 0); xx <= Math.min(width - 1, x + 36); xx += 4) {
+      if (Math.abs(xx - x) < 8 && Math.abs(yy - y) < 8) continue;
+      const n = yy * width + xx, p = probability[n];
+      if (p > .1 && p < .9) continue;
+      const dr = r - rgb[3*n], dg = g - rgb[3*n+1], db = b - rgb[3*n+2];
+      // Prefer matches in chroma but keep a brightness penalty to protect
+      // decorations that resemble a darker / lighter background.
+      const d = (dr-dg)**2 + (dg-db)**2 + (db-dr)**2 + .14*(dr**2+dg**2+db**2);
+      const match = clamp(1 - d / 2500);
+      if (p <= .1) { bg++; bgMatch += match; closest = Math.min(closest, d); }
+      else { fg++; fgMatch += match; }
+    }
+  }
+  if (bg < 18 || fg < 28) return 0;
+  return clamp((790 - closest) / 470) * clamp((chroma - 26) / 22) * clamp((bgMatch/bg - .05) / .20) *
+    clamp((bgMatch/bg - 3 * fgMatch/fg) / .16);
+}
+
+function alignPixel(i, p, rgb, probability, local, width, height) {
+  const x = i % width, y = (i / width) | 0, j = 3 * i;
+  let fg = Infinity, bg = Infinity;
+  for (const {dx, dy, penalty} of edgeSamples) {
+    const xx = x + dx, yy = y + dy;
+    if (xx < 0 || xx >= width || yy < 0 || yy >= height) continue;
+    const n = yy * width + xx;
+    const outside = probability[n] < .1 && local[n] < .25;
+    if (!outside && !(probability[n] > .9 && local[n] > .75)) continue;
+    const a = 3 * n;
+    const distance = (rgb[j] - rgb[a]) ** 2 + (rgb[j+1] - rgb[a+1]) ** 2 +
+      (rgb[j+2] - rgb[a+2]) ** 2 + penalty;
+    if (outside) bg = Math.min(bg, distance);
+    else fg = Math.min(fg, distance);
+  }
+  // Compare distances only when one match is convincing. Leave ambiguous
+  // colours, fine strands without a foreground core and flat areas alone.
+  if (!Number.isFinite(bg + fg)) return p;
+  const evidence = (bg - fg) / (bg + fg + 900);
+  const confidence = clamp((Math.abs(evidence) - .18) / .65) * clamp(1 - Math.min(fg, bg) / 6000);
+  const target = evidence < 0 ? 0 : 1;
+  const strength = evidence < 0 ? .86 : .56 * clamp((p - .25) / .26);
+  return p + (target - p) * strength * confidence;
+}
+
+export function refineSubjectEdges(probability, rgb, width, height) {
+  const guided = refineEdges(probability, rgb, width, height, "subject");
+  const local = boxBlur(probability, width, height, 4);
+  const result = new Float32Array(guided);
+  const changed = [];
+  // Keep the wider colour search within a narrow band around confident background.
+  const surround = boxBlur(probability.map(p => Number(p <= .1)), width, height, 32);
+  for (let i = 0; i < guided.length; i++) {
+    const p = guided[i];
+    // Do not apply a global erosion or invent detail outside the selection.
+    if (p < .13) continue;
+    const gap = p > .25 && surround[i] > .035 ? gapEvidence(i, rgb, probability, width, height) : 0;
+    const aligned = p > .95 && local[i] > .997 ? p : alignPixel(i, p, rgb, probability, local, width, height);
+    result[i] = aligned * (1 - .88 * gap);
+    if (result[i] !== p) changed.push(i);
+  }
+  // Dampen isolated corrections in texture without blurring across a strong
+  // colour step. Read only the completed first pass so scan order never matters.
+  const output = new Float32Array(result);
+  for (const i of changed) {
+    const x = i % width, j = i * 3;
+    let total = 2 * result[i], weights = 2;
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const n = i + dy * width + dx;
+        if (n < 0 || n >= result.length || x + dx < 0 || x + dx >= width || n === i) continue;
+        const a = n * 3;
+        const delta = (rgb[j] - rgb[a]) ** 2 + (rgb[j+1] - rgb[a+1]) ** 2 + (rgb[j+2] - rgb[a+2]) ** 2;
+        const weight = 1 / (1 + delta / 2400);
+        total += weight * result[n];
+        weights += weight;
+      }
+    }
+    output[i] = total / weights;
+  }
+  return output;
+}
+
 async function photoInputs(bytes) {
   const sharp = requireRuntime("sharp");
   const ort = requireRuntime("onnxruntime-node");
   const image = sharp(bytes, { limitInputPixels: 90_000_000 })
     .autoOrient().flatten({ background: "#e9e9e9" }).toColourspace("srgb");
-  const guidePixels = await image.clone().resize(MASK_EDGE, MASK_EDGE, { fit: "inside" })
+  const guidePixels = await image.clone().resize(MASK_EDGE, MASK_EDGE, { fit: "inside", withoutEnlargement: true })
     .removeAlpha().raw().toBuffer({ resolveWithObject: true });
   const tensors = new Map();
   async function tensorFor(size) {
@@ -318,7 +420,9 @@ async function photoInputs(bytes) {
 function rasterize(estimated, guidePixels, kind) {
   const { width, height } = guidePixels.info;
   const alpha = resample(estimated.probability, estimated.width, estimated.height, width, height);
-  const refined = refineEdges(alpha, guidePixels.data, width, height, kind);
+  const refined = kind === "subject"
+    ? refineSubjectEdges(alpha, guidePixels.data, width, height)
+    : refineEdges(alpha, guidePixels.data, width, height, kind);
   const mask = new Uint8Array(refined.length);
   for (let i = 0; i < refined.length; i++) {
     const strength = clamp((refined[i] - 0.26) / 0.52);

@@ -1,6 +1,6 @@
 # 灰柴照片工作室
 
-## Windows x64 公開版 0.2.1
+## Windows x64 公開版 0.2.2
 
 [下載 Windows 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/latest) → 完整解壓縮到可寫入的短路徑 → 執行 `Haishiba-Public/Haishiba.exe`。開啟照片即可編輯，從「專案」載入或儲存 `.qingtone`。專案可能包含原圖，分享前請確認內容。執行 `Verify.cmd` 可核對包內檔案。
 
@@ -30,6 +30,12 @@ Windows 套件內附 Node.js、Python、RAW 解碼器、U²-NetP、CLIP、Depth 
 可以檢視裁切框或分割預覽整份建議。按下套用才會改變照片的裁切或調色，並可逐張微調遮色片。照片庫的「AI 智慧選風格」會依同一順序分析勾選的照片，等你審閱後再套用並匯出。手動選主體和裁切工具也可獨立使用。
 
 App 的「構圖 Skill 與來源」內附 Photo Composition Critic 原文及 MIT 授權。更多來源見[第三方授權與來源](outputs/青調工作台/THIRD_PARTY_NOTICES.md)。
+
+### 自動選取主體與邊緣
+
+灰柴會在原圖色彩與模型選區交界處比對兩側像素，減少主體提亮時帶到的背景。智慧布光使用與修圖畫布相同的遮罩座標，避免裁切或旋轉後外圍調整錯位。這些改動在工作室內運作，不需安裝 Codex Skill。
+
+已儲存的遮罩不會自動改寫。要比較新效果，請在原圖副本重新選取主體，開啟遮罩預覽，放大檢查髮絲、細桿與物件空隙。當背景與主體顏色相近，或模型把相連的家具也當成主體時，仍需用筆刷增減選區。
 
 ## Codex 修圖 Skill
 

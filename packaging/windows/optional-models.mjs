@@ -69,7 +69,7 @@ async function installSam(download){
   return JSON.parse(r.content[0].text);
  }
  try{
-  await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'haishiba',version:'0.2.1'}});
+  await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'haishiba',version:'0.2.2'}});
   send({method:'notifications/initialized'});
   const status=()=>command('segment.model.status');
   let s=await status();

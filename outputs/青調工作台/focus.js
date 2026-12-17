@@ -205,8 +205,9 @@ function plan(s,base){
  return {goal,drop,high,hard,soft,silhouette,description,shade,room};
 }
 function regionMaps(s,base,look){
- const [w,h]=dims(s.source,800),mask=sample(render(s,[],s.target),s.sampleSize);
- const [sw,sh]=s.sampleSize;
+ // Keep the model matte in the same source coordinates and pixel grid as
+ // the renderer. The 480px cropped preview is for statistics only.
+ const [w,h]=dims(s.source,960),mask=s.renderer.aiRasterAlpha(s.target.ai,w,h);
  const outer=new Uint8Array(w*h),spill=new Uint8Array(w*h);
  const width=.20+.25*Math.sqrt(s.share),height=.26+.30*Math.sqrt(s.share);
  const dx=base.x-s.cx,dy=Math.min(-.035,base.y-s.cy);
@@ -215,7 +216,7 @@ function regionMaps(s,base,look){
   const fx=x-s.cx,fy=y-s.cy;
   const outside=Math.hypot(fx/width,fy/height);
   const t=bound((outside-.45)/1.65);
-  const v=mask[(bound(Math.floor(y*sh),0,sh-1)*sw+bound(Math.floor(x*sw),0,sw-1))*4]/255;
+  const v=mask[i]/255;
   outer[i]=Math.round(255*t*t*(3-2*t)*(1-v));
   const k=bound((fx*dx+fy*dy)/(dx*dx+dy*dy),0,1);
   const distance=((fx-k*dx)/(.09+.16*k))**2+((fy-k*dy)/(.11+.18*k))**2;
