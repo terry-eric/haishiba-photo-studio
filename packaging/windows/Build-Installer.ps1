@@ -1,8 +1,9 @@
-# PowerShell 7+, x64. With no parameters builds the portable Windows release.
+# PowerShell 7+, x64. See README.md for SAM 3 inputs.
 param(
-    [ValidateSet('0.2.2')][string]$Version = '0.2.2',
+    [ValidateSet('0.2.3')][string]$Version = '0.2.3',
     [string]$Iscc,
     [string]$RuntimeFrom,
+    [string]$SamFrom,
     [string]$OutputDirectory
 )
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -179,6 +180,7 @@ $appFiles = @(
     'scene-style.mjs',
     'SegFormer-LICENSE.txt',
     'segmentation.mjs',
+    'subject-objects.mjs',
     'selection-workflow.js',
     'server.mjs',
     'studio.css',
@@ -215,9 +217,37 @@ try {
 & (Join-Path $PythonRuntime 'python.exe') -B -X utf8 -c 'import numpy, rawpy; from PIL import Image; print(numpy.__version__, rawpy.__version__, Image.__version__)'
 if ($LASTEXITCODE) { throw 'Bundled Python dependencies did not load.' }
 
+# Only these three unmodified Meta SAM 3 files can enter LightCraftData.
+# The license is supplied from source control, never from a user profile.
+$samFiles = [ordered]@{
+    'model.safetensors' = '6d06f0a5f84e435071fe6603e61d0b4cc7b40e0d39d487cfd4d67d8cc11cc14a'
+    'merges.txt' = '9fd691f7c8039210e0fced15865466c65820d09b63988b0174bfe25de299051a'
+    'vocab.json' = '5047b556ce86ccaf6aa22b3ffccfc52d391ea4accdab9c2f2407da5b742d4363'
+}
+$samPrefix = 'runtime/lightcraft/LightCraftData/models/sam3'
+$samTarget = Join-Path $Payload $samPrefix
+[void][IO.Directory]::CreateDirectory($samTarget)
+if (!$SamFrom -and $RuntimeFrom) { $SamFrom = Join-Path $RuntimeFrom $samPrefix }
+if (!$SamFrom) { $SamFrom = Join-Path $Downloads 'sam3' }
+foreach ($name in $samFiles.Keys) {
+    $inputPath = Join-Path $SamFrom $name
+    if (!(Test-Path -LiteralPath $inputPath -PathType Leaf)) {
+        throw "Missing $name. Supply -SamFrom with the Meta SAM 3 checkpoint and tokenizer files. See README.md."
+    }
+    [IO.File]::Copy($inputPath,(Join-Path $samTarget $name))
+}
+Copy-Item -LiteralPath (Join-Path $Licenses 'SAM-LICENSE.txt') -Destination (Join-Path $samTarget 'LICENSE')
+$samFiles.Add('LICENSE',(Get-FileHash -LiteralPath (Join-Path $Licenses 'SAM-LICENSE.txt')).Hash.ToLowerInvariant())
+
 $manifest = [ordered]@{}
 foreach ($file in Get-ChildItem -LiteralPath $Payload -Recurse -File -Force | Sort-Object FullName) {
     $name = [IO.Path]::GetRelativePath($Payload,$file.FullName).Replace('\','/')
+    if ($name.StartsWith("$samPrefix/",[StringComparison]::Ordinal) -and $samFiles.Contains($name.Substring($samPrefix.Length+1))) {
+        $expected = $samFiles[$name.Substring($samPrefix.Length+1)]
+        if ((Get-FileHash -LiteralPath $file.FullName).Hash -ne $expected) { throw "SAM 3 checksum mismatch: $name" }
+        $manifest[$name] = $expected
+        continue
+    }
     if ($name -match 'LightCraftData/|segformer-research\.onnx|\.safetensors$|\.(qingtone|cr[23]|jpe?g|png|webp|log|sqlite|db|env|pem|pyc)$') {throw "Unexpected release file: $name"}
     if ($name -match 'onnxruntime-node/bin/napi-v6/(darwin|linux|win32/arm64)/') {continue}
     $manifest[$name] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
@@ -232,6 +262,34 @@ try {
 } finally { $zip.Dispose() }
 $zipHash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
 "$zipHash  $([IO.Path]::GetFileName($asset))" | Set-Content -LiteralPath "$asset.sha256" -Encoding ascii
+# Raw split ZIP volumes are directly supported by 7-Zip. Also ship a
+# Windows download helper pinned to the exact hashes of this release.
+$partSize = 2000MB
+if ((Get-Item -LiteralPath $asset).Length -gt 2*$partSize) { throw 'Release exceeds two volumes' }
+$buffer = [byte[]]::new(4MB)
+$stream = [IO.File]::OpenRead($asset)
+$helper = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Get-Portable.cmd.in')).Replace('@VERSION@',$Version).Replace('@ZIPHASH@',$zipHash)
+try {
+    foreach ($id in '001','002') {
+        $part = "$asset.$id"
+        $writer = [IO.File]::Open($part,[IO.FileMode]::CreateNew)
+        try {
+            while ($writer.Length -lt $partSize) {
+                $n = $stream.Read($buffer,0,[int][Math]::Min([long]$buffer.Length,($partSize-$writer.Length)))
+                if (!$n) { break }
+                $writer.Write($buffer,0,$n)
+            }
+            if (!$writer.Length) { throw 'Empty volume' }
+        } finally { $writer.Dispose() }
+        $hash = (Get-FileHash -LiteralPath $part).Hash.ToLowerInvariant()
+        "$hash  $([IO.Path]::GetFileName($part))" | Add-Content -LiteralPath "$asset.sha256" -Encoding ascii
+        $helper = $helper.Replace("@HASH$id@",$hash)
+    }
+} finally { $stream.Dispose() }
+$cmd = Join-Path $Output "Get-Haishiba-$Version-win-x64.cmd"
+[IO.File]::WriteAllText($cmd,($helper -replace '\r?\n',"`r`n"),[Text.Encoding]::ASCII)
+"$((Get-FileHash -LiteralPath $cmd).Hash.ToLowerInvariant())  $([IO.Path]::GetFileName($cmd))" | Add-Content -LiteralPath "$asset.sha256" -Encoding ascii
+
 Write-Output $asset
 if ($Iscc) {
     $Asset = Join-Path $Output "HaishibaPhotoStudio-$Version-win-x64-setup.exe"

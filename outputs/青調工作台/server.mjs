@@ -121,7 +121,8 @@ async function handleSegmentation(request, response, url) {
       json(response, 200, { scene, ...await segmentGrade(photo, scene, models) });
     } else {
       json(response, 200, kind === "style" ? await classifySceneStyle(photo) :
-        await segmentPhoto(kind, photo, { ...models, semanticFirst: url.searchParams.get("strategy") === "semantic", target: url.searchParams.get("target") }));
+        await segmentPhoto(kind, photo, { ...models, editable:url.searchParams.get("editable")==="1",
+          semanticFirst: url.searchParams.get("strategy") === "semantic", target: url.searchParams.get("target") }));
     }
   } catch (error) {
     console.error("Segmentation failed:", error.message);

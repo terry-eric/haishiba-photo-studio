@@ -39,7 +39,7 @@ Windows 公開版另隨附下列元件
   原始模型：https://huggingface.co/nvidia/segformer-b0-finetuned-ade-512-512
   Xenova ONNX 轉檔：https://huggingface.co/Xenova/segformer-b0-finetuned-ade-512-512/tree/d3e5499fa8701ff0453ca940a8dfeae39b2f1504
   上游與轉檔模型卡收錄於 licenses/SegFormer-*-model-card.md。
-  模型權重未隨附。選裝後，模型用於 AI 遮色片與自動調色的場景分區。
+  SegFormer 權重未隨附。SAM 3 不可用時才會使用已選裝的 SegFormer。
 
 Windows 先決條件
   Microsoft Visual C++ v14 Redistributable（x64）
@@ -50,8 +50,11 @@ Windows 先決條件
   本版直接使用內附的 LightCraft 0.23.0 命令列程式，不含其桌面介面。
   來源 https://github.com/storytold/lightcraft/releases/tag/v0.23.0
   程式授權與隨附聲明位於 runtime/lightcraft 下的 LICENSE-APACHE、LICENSE-MIT、NOTICE、FONT-LICENCES.txt 及各 OFL 文件。
-  Meta SAM 3 模型及詞表未隨附，選裝後只用於本機分割，採用 SAM License。
+  Meta SAM 3（Segment Anything Model 3）由 Meta 開發。內附未修改的模型權重與詞表供本機分割，依 SAM License 散布。
+  原始專案 https://github.com/facebookresearch/sam3
+  模型來源 https://huggingface.co/facebook/sam3
+  檔案 model.safetensors、merges.txt、vocab.json，位於 runtime/lightcraft/LightCraftData/models/sam3。
   完整條款位於 licenses/SAM-LICENSE.txt
   https://github.com/facebookresearch/sam3/blob/main/LICENSE
-  選裝工具會比對 LightCraft v0.23.0 指定的三個 SHA-256。
+  打包與檢查工具會比對 LightCraft v0.23.0 指定的三個 SHA-256。
   原版灰柴的第三方元件聲明如上。本整合包為 Windows 可攜資料夾，未使用 Inno Setup 產生安裝程式，也不會下載或安裝系統元件。

@@ -300,7 +300,7 @@ async function addAiMask(kind) {
   try {
     const image = job.source.raw ? await createRawAiProxy(job.source) : job.file;
     if (state.file !== job.file) return;
-    const response = await fetch(`./ai/${kind}`, { method: "POST", body: image });
+    const response = await fetch(`./ai/${kind}${kind==="subject" ? "?editable=1" : ""}`, { method: "POST", body: image });
     const result = await response.json();
     if (state.file !== job.file) return;
     if (!response.ok) throw new Error(result.error || "AI 選取失敗。");
@@ -315,8 +315,20 @@ async function addAiMask(kind) {
     const mask = makeMask(tool.name);
     mask.type = tool.kind;
     mask.ai = raster;
+    if (result.objectCheck==="applied") {
+      const original=readAiRaster({...result,data:result.originalData});
+      const excluded=readAiRaster({...result,data:result.subtractData});
+      if (original && excluded) {
+        mask.ai=original;
+        mask.extra.push({...freshComponent("subtract"),type:"ai-region",ai:excluded});
+      }
+    }
     state.masks.push(mask);
-    showMaskSelection(mask, kind === "subject" ? "紅色顯示主體範圍。按「提亮主體」或調整局部滑桿即可預覽效果。" :
+    if (mask.extra.length) {
+      showMaskSelection(mask,"SAM 3 已排除其他物件，可在遮色片內調整相減範圍。");
+    } else if (result.engine==="SAM 3") {
+      showMaskSelection(mask,"SAM 3 已選取"+tool.region+"。紅色顯示選區，可用筆刷增減。");
+    } else showMaskSelection(mask, kind === "subject" ? "紅色顯示主體範圍。按「提亮主體」或調整局部滑桿即可預覽效果。" :
       "紅色顯示天空範圍。調整局部滑桿時會顯示調色結果。");
     return mask;
   } catch (error) {
@@ -360,6 +372,7 @@ function alignGradeToSelection(regions, subject) {
     reason: sameSubject ? detected.reason : "依已確認的主體範圍微調明暗，保留亮部。",
     adjustments: sameSubject ? detected.adjustments : { exposure: .1, highlights: -6 },
     raster: { width, height, scene: subject.raster?.scene ?? (sameSubject ? detected.raster.scene : null),
+      subjectEdge:subject.raster?.subjectEdge || (useDetectedEdges && detected.raster.subjectEdge),
       data: encodeColorMask(mask) },
   };
   const secondary = regions.filter(({ role }) => role !== "subject").flatMap((region) => {

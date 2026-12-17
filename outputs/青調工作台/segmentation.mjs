@@ -5,6 +5,9 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { samAvailable } from "./models.mjs";
+import { samMasks } from "./subject-objects.mjs";
+
 const runtime = fileURLToPath(new URL("../../work/qingtone-ai/", import.meta.url));
 const requireRuntime = createRequire(join(runtime, "package.json"));
 const MODEL_INPUT = 512;
@@ -39,7 +42,8 @@ export async function segmentationStatus() {
   const [localSky, researchSky, standardSubject, portableSubject, depth] = checks;
   const sky = localSky || researchSky;
   const saliency = standardSubject || portableSubject;
-  return { sky, researchSky, depth, subject: sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
+  const sam3 = samAvailable();
+  return { sam3, sky: sky || sam3, researchSky, depth, subject: sam3 || sky || saliency, saliency, portableSubject: !standardSubject && portableSubject };
 }
 
 function loadModel(kind) {
@@ -417,7 +421,181 @@ async function photoInputs(bytes) {
   return { tensorFor, guidePixels };
 }
 
-function rasterize(estimated, guidePixels, kind) {
+// A closer occluder can continue across the selection (e.g. a railing).
+// Require a compact, well-supported subject depth AND continuity with an
+// unselected part of the same foreground surface. Ignore small isolated details.
+function removeOccluders(mask, rgb, near, width, height) {
+  const hist = new Uint32Array(256);
+  let count = 0;
+  for (let i=0; i<mask.length; i++) {
+    if (mask[i] >= 235) { hist[Math.round(near[i])]++; count++; }
+  }
+  if (count < 500) return mask;
+  function quantile(f) {
+    let n = 0;
+    for (let d=0; d<256; d++) if ((n+=hist[d]) >= count*f) return d;
+  }
+  const median = quantile(.5), spread = quantile(.75)-quantile(.25);
+  const threshold = median + Math.max(22,1.5*spread);
+  if (threshold >= 252 || spread > 38) return mask;
+  const strong = new Float32Array(mask.length);
+  for (let i=0; i<mask.length; i++) {
+    if (near[i] > threshold && mask[i] > 20) strong[i] = 1;
+  }
+  const density = boxBlur(strong,width,height,7);
+  const connected = new Float32Array(mask.length);
+  for (let i=0; i<mask.length; i++) {
+    if (strong[i] === 0 || density[i]<.28) continue;
+    const x=i%width, y=Math.floor(i/width);
+    let hits=0;
+    for (let dy=-27;dy<=27;dy+=3) {
+      if (y+dy<0 || y+dy>=height) continue;
+      for (let dx=-27;dx<=27;dx+=3) {
+        if (x+dx<0 || x+dx>=width) continue;
+        const n=i+dx+dy*width;
+        if (mask[n]>20 || near[n]<threshold-6 || Math.abs(near[i]-near[n])>16) continue;
+        const d=(rgb[3*i]-rgb[3*n])**2+(rgb[3*i+1]-rgb[3*n+1])**2+(rgb[3*i+2]-rgb[3*n+2])**2;
+        hits+=clamp(1-d/7000);
+      }
+    }
+    connected[i]=clamp((hits-2)/10);
+  }
+  if (!connected.some(v => v > 0)) return mask;
+  const support=boxBlur(connected,width,height,9);
+  // Continue only through contiguous high-confidence, closer pixels. Limit
+  // travel to prevent one depth error spreading across the whole frame.
+  const queue = new Int32Array(mask.length);
+  let end=0, start=0;
+  for (let i=0;i<mask.length;i++) {
+    if (support[i]>.20 && strong[i]) {
+      queue[end++]=i;
+      connected[i]=1;
+    } else connected[i]=0;
+  }
+  for (let step=0;step<52 && start<end;step++) {
+    const stop=end;
+    while (start<stop) {
+      const i=queue[start++], x=i%width;
+      for (const n of [i-1,i+1,i-width,i+width]) {
+        if (!strong[n] || connected[n] || Math.abs(n%width-x)>1 || Math.abs(near[n]-near[i])>10) continue;
+        connected[n]=1;
+        queue[end++]=n;
+      }
+    }
+  }
+  if (!end) return mask;
+  const extended=boxBlur(connected,width,height,10);
+  const nearby=boxBlur(connected,width,height,21);
+  // Follow the same surface a short distance into the depth transition.
+  // Require independent colour support to avoid cutting into the subject.
+  const result=mask.slice();
+  for (let i=0; i<mask.length; i++) {
+    if (mask[i]===0 || nearby[i]<.001) continue;
+    let weight=clamp((extended[i]-.03)/.18)*clamp((near[i]-threshold+22)/19);
+    if (weight < .98 && near[i] > median-10) {
+      const x=i%width, y=Math.floor(i/width);
+      let evidence=0;
+      for (let dy=-18;dy<=18;dy+=3) {
+        if (y+dy<0 || y+dy>=height) continue;
+        for (let dx=-18;dx<=18;dx+=3) {
+          if (x+dx<0 || x+dx>=width) continue;
+          const n=i+dy*width+dx;
+          if (!strong[n] || !connected[n]) continue;
+          const d=(rgb[3*i]-rgb[3*n])**2+(rgb[3*i+1]-rgb[3*n+1])**2+(rgb[3*i+2]-rgb[3*n+2])**2;
+          evidence+=clamp(1-d/3800);
+        }
+      }
+      weight=Math.max(weight,clamp((evidence-3)/9)*clamp((near[i]-median+10)/18));
+    }
+    // Depth estimation blurs the rim of a foreground obstruction. Suppress
+    // spill where the matte ends just beyond a broad, confirmed obstruction,
+    // but not on the side facing the body of the subject.
+    if (weight<.98 && nearby[i]>.04 && near[i]<threshold && !(near[i]>median-23 && near[i]<median+6)) {
+      let rim=0;
+      const x=i%width, y=Math.floor(i/width);
+      for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+        const step=dx+dy*width;
+        if (x+dx*12<0 || x+dx*12>=width || y+dy*12<0 || y+dy*12>=height ||
+            x-dx*12<0 || x-dx*12>=width || y-dy*12<0 || y-dy*12>=height) continue;
+        if (mask[i-step*12]>24 || mask[i-step*6]>60) continue;
+        const inner=extended[i+step*12], outer=extended[i-step*9];
+        rim=Math.max(rim,clamp((inner-.28)/.36)*clamp((.10-outer)/.08));
+      }
+      weight=Math.max(weight,rim*clamp((nearby[i]-.04)/.12));
+    }
+    result[i]=Math.round(mask[i]*(1-.98*weight));
+  }
+  return result;
+}
+
+// Relative depth alone cannot separate parts of a long object. Only suppress
+// pixels near a boundary when local background matches both depth and colour.
+// Work from the original matte, never from partially corrected neighbours.
+export function refineDepthGaps(mask, rgb, near, width, height) {
+  if (!near || near.length !== mask.length || Math.min(width, height) < 24) return mask;
+  const result = mask.slice();
+  const outer = boxBlur(Float32Array.from(mask, v => +(v < 20)), width, height, 30);
+  for (let i = 0; i < mask.length; i++) {
+    if (mask[i] < 4 || outer[i] < .035 || outer[i] > .96) continue;
+    const x = i % width, y = Math.floor(i / width), j = i * 3;
+    const r = rgb[j], g = rgb[j+1], b = rgb[j+2];
+    let core = 0, nearer = 0, farther = 0, outside = 0, matching = 0, similar = 0;
+    let best = Infinity;
+    for (let dy = -30; dy <= 30; dy += 3) {
+      if (y+dy < 0 || y+dy >= height) continue;
+      for (let dx = -30; dx <= 30; dx += 3) {
+        if (x+dx < 0 || x+dx >= width || dx*dx+dy*dy < 36) continue;
+        const n = i + dy*width + dx;
+        if (mask[n] > 20 && mask[n] < 235) continue;
+        const delta = near[n]-near[i];
+        const dr = r-rgb[3*n], dg = g-rgb[3*n+1], db = b-rgb[3*n+2];
+        const dist = dr*dr+dg*dg+db*db;
+        if (mask[n] >= 235) {
+          core++;
+          nearer += clamp((delta-10)/16);
+          farther += clamp((-delta-10)/16);
+          similar += clamp(1-dist/2600);
+        } else {
+          outside++;
+          if (Math.abs(delta) > 30) continue;
+          best = Math.min(best, dist);
+          matching += clamp(1-dist/4500) * clamp((32-Math.abs(delta))/16);
+        }
+      }
+    }
+    if (outside < 12 || core < 22 || matching < 1.2 || best >= 2200) continue;
+    const separation = clamp((Math.max(nearer,farther)/core-.30)/.34);
+    const background = clamp((matching/outside - 1.3*similar/core)/.07);
+    const confidence = separation * background * clamp((2200-best)/1500);
+    result[i] = Math.round(mask[i] * (1 - .96*confidence));
+  }
+  return removeOccluders(result, rgb, near, width, height);
+}
+
+async function depthGuide(bytes, guide, enabled) {
+  if (!enabled) return null;
+  try {
+    const {width,height,data} = await estimateDepth(bytes);
+    return resample(Buffer.from(data,"base64"),width,height,guide.info.width,guide.info.height);
+  } catch (error) {
+    // A flat frame or unavailable optional model must not break subject selection.
+    if (!error.message.includes("無法分辨照片中的遠近")) console.warn("Depth refinement unavailable:", error.message);
+    return null;
+  }
+}
+
+// Apply this only to the automatic SAM cross-check. A point or text
+// selection is explicit user input and must retain its original matte.
+export async function refineAutoObject(bytes, raw, side) {
+  const {guidePixels:guide}=await photoAnalysis(bytes);
+  const {width,height}=guide.info;
+  const alpha=Uint8Array.from(resample(raw,side,side,width,height),Math.round);
+  const near=await depthGuide(bytes,guide,(await segmentationStatus()).depth);
+  const refined=refineDepthGaps(alpha,guide.data,near,width,height);
+  return { ...encodeRegion(refined,guide,null), subjectEdge:true };
+}
+
+function rasterize(estimated, guidePixels, kind, near = null) {
   const { width, height } = guidePixels.info;
   const alpha = resample(estimated.probability, estimated.width, estimated.height, width, height);
   const refined = kind === "subject"
@@ -428,7 +606,7 @@ function rasterize(estimated, guidePixels, kind) {
     const strength = clamp((refined[i] - 0.26) / 0.52);
     mask[i] = Math.round(255 * strength * strength * (3 - 2 * strength));
   }
-  return mask;
+  return near && kind === "subject" ? refineDepthGaps(mask,guidePixels.data,near,width,height) : mask;
 }
 
 function rasterCoverage(mask) {
@@ -440,8 +618,42 @@ function encodeRegion(mask, guide, scene, coverage = rasterCoverage(mask)) {
   return { width, height, data: Buffer.from(mask).toString("base64"), coverage, scene };
 }
 
-export async function segmentPhoto(kind, bytes, { sky, researchSky, saliency, portableSubject, semanticFirst = false, target = null }) {
+// Keep manual edits independent from the base SAM outline. Depth and RGB
+// refine boundaries only after the object has been selected.
+async function samRegions(bytes, guide, options, kind, snow=false) {
+  const {width,height}=guide.info;
+  const target=options.target??null;
+  const raw=await samMasks(bytes,guide,{kind,target,snow});
+  const near=await depthGuide(bytes,guide,kind!=="sky" && !target && !!raw.subject && options.depth);
+  const refine=(mask,role)=>mask ? rasterize({probability:Float32Array.from(mask,v=>v/255),width,height},guide,role,near) : new Uint8Array(width*height);
+  const sky=kind==="grade"||kind==="sky"?refine(raw.sky,"sky"):null;
+  const base=kind!=="sky"&&raw.subject?refine(raw.subject.mask,"subject"):null;
+  const cut=raw.subject?.check?.cut;
+  const subject=base&&cut?base.map((v,i)=>Math.round(v*(1-cut[i]/255))):base;
+  return {sky,subject,base,cut,subjectKind:raw.subject?.scene,prompt:raw.subject?.prompt,snowMask:raw.snow};
+}
+
+export async function segmentPhoto(kind, bytes, options) {
+  if (!options.sam3) return initialMask(kind,bytes,options);
+  const {guidePixels:guide}=await photoAnalysis(bytes);
+  const r=await samRegions(bytes,guide,options,kind);
+  const mask=(kind==="sky"?r.sky:r.subject)??new Uint8Array(guide.info.width*guide.info.height);
+  const result={...encodeRegion(mask,guide,kind==="sky"?null:r.subjectKind??null),engine:"SAM 3"};
+  if(kind==="subject"){
+    result.subjectEdge=true;
+    result.prompt=r.prompt;
+    if(r.cut&&options.editable){
+      result.objectCheck="applied";
+      result.originalData=Buffer.from(r.base).toString("base64");
+      result.subtractData=Buffer.from(r.cut).toString("base64");
+    }
+  }
+  return result;
+}
+
+async function initialMask(kind, bytes, { sky, researchSky, saliency, portableSubject, depth, semanticFirst = false, target = null }) {
   const { predict, guidePixels } = await photoAnalysis(bytes);
+  const near = await depthGuide(bytes, guidePixels, kind === "subject" && !target && depth);
   const skyModel = researchSky ? "researchSky" : "sky";
   if (kind === "subject" && target) {
     const group = SCENE_GROUPS.find(g => g.name === target);
@@ -453,9 +665,9 @@ export async function segmentPhoto(kind, bytes, { sky, researchSky, saliency, po
     const logits = await predict(skyModel);
     const group = sceneSubject(logits);
     if (group) {
-      const mask = rasterize(modelProbability(logits, group.classes), guidePixels, kind);
+      const mask = rasterize(modelProbability(logits, group.classes), guidePixels, kind, near);
       const coverage = rasterCoverage(mask);
-      if (coverage >= .002 && coverage <= .985) return encodeRegion(mask, guidePixels, group.name, coverage);
+      if (coverage >= .002 && coverage <= .985) return { ...encodeRegion(mask, guidePixels, group.name, coverage), subjectEdge:true };
     }
     if (!saliency) return encodeRegion(new Uint8Array(guidePixels.info.width * guidePixels.info.height), guidePixels, null);
   }
@@ -475,12 +687,14 @@ export async function segmentPhoto(kind, bytes, { sky, researchSky, saliency, po
       }
     }
   }
-  return encodeRegion(rasterize(estimated, guidePixels, kind), guidePixels, scene);
+  const result = encodeRegion(rasterize(estimated, guidePixels, kind, near), guidePixels, scene);
+  if (kind === "subject") result.subjectEdge = true;
+  return result;
 }
 
 const regionNames = {
   person: "人物", animal: "動物", vehicle: "車輛", water: "水面或冰面",
-  architecture: "建築", trees: "林線", mountain: "山石", subject: "主體",
+  architecture: "建築", trees: "林線", mountain: "山石", road: "道路", subject: "主體",
 };
 
 function regionLightness(mask, guide) {
@@ -513,34 +727,40 @@ function subjectEdit(subject, light) {
 
 export async function segmentGrade(bytes, scene, capabilities) {
   const { predict, guidePixels: guide } = await photoAnalysis(bytes);
-  const logits = capabilities.sky ? await predict(capabilities.researchSky ? "researchSky" : "sky") : null;
-  const semanticMask = (labels, kind = "subject") => rasterize(modelProbability(logits, labels), guide, kind);
-  const sky = logits ? semanticMask([SKY_CLASS], "sky") : new Uint8Array(guide.info.width * guide.info.height);
-  const preferred = { water: "water", portrait: "person", garden: "trees" }[scene];
-  const group = logits && sceneSubject(logits, preferred);
-  let subject = group ? semanticMask(group.classes) : null;
-  let subjectKind = group?.name;
-  if (subject && rasterCoverage(subject) < 0.006) subject = null;
-  if (!subject && capabilities.saliency) {
-    const portable = capabilities.portableSubject;
-    const candidate = rasterize(foregroundProbability(await predict(portable ? "portableSubject" : "subject"), portable), guide, "subject");
-    const coverage = rasterCoverage(candidate);
-    if (coverage >= 0.012 && coverage <= 0.65) { subject = candidate; subjectKind = "subject"; }
+  let sky, subject, subjectKind, snowMask;
+  if (capabilities.sam3) {
+    ({sky,subject,subjectKind,snowMask}=await samRegions(bytes,guide,capabilities,"grade",scene==="snow"));
+    if (subject && rasterCoverage(subject)<.006) subject=null;
+  } else {
+    const logits = capabilities.sky ? await predict(capabilities.researchSky ? "researchSky" : "sky") : null;
+    const near = await depthGuide(bytes, guide, capabilities.depth);
+    const semanticMask = (labels, kind = "subject") => rasterize(modelProbability(logits, labels), guide, kind, near);
+    sky = logits ? semanticMask([SKY_CLASS], "sky") : new Uint8Array(guide.info.width * guide.info.height);
+    const preferred = { water: "water", portrait: "person", garden: "trees" }[scene];
+    const group = logits && sceneSubject(logits, preferred);
+    subject = group ? semanticMask(group.classes) : null;
+    subjectKind = group?.name;
+    if (subject && rasterCoverage(subject) < 0.006) subject = null;
+    if (!subject && capabilities.saliency) {
+      const portable = capabilities.portableSubject;
+      const candidate = rasterize(foregroundProbability(await predict(portable ? "portableSubject" : "subject"), portable), guide, "subject", near);
+      const coverage = rasterCoverage(candidate);
+      if (coverage >= 0.012 && coverage <= 0.65) { subject = candidate; subjectKind = "subject"; }
+    }
   }
-
   const regions = [];
   const add = (role, name, mask, edit, min = 0.008, max = 0.90) => {
     const coverage = rasterCoverage(mask);
     if (coverage < min || coverage > max) return;
-    regions.push({ role, name, ...edit(regionLightness(mask, guide)),
-      raster: encodeRegion(mask, guide, role === "subject" ? subjectKind : null, coverage) });
+    regions.push({ role, name, ...(capabilities.sam3?{engine:"SAM 3"}:{}), ...edit(regionLightness(mask, guide)),
+      raster: role === "subject" ? { ...encodeRegion(mask, guide, subjectKind, coverage), subjectEdge:true } : encodeRegion(mask, guide, null, coverage) });
   };
   if (subject) add("subject", regionNames[subjectKind], subject, (light) => subjectEdit(subjectKind, light), 0.006);
   // A secondary mask should not grade the pixels already assigned to the subject or to the sky.
   const surround = (index) => (1 - (subject?.[index] ?? 0) / 255) * (1 - sky[index] / 255);
   if (scene === "snow") {
     const { width, height } = guide.info;
-    const lowerScene = sky.map((_, i) => Math.round(255 * surround(i) * clamp((i / width / height - 0.40) / 0.10)));
+    const lowerScene = sky.map((_, i) => Math.round((capabilities.sam3 ? (snowMask?.[i] ?? 0) : 255) * surround(i) * clamp((i / width / height - 0.40) / 0.10)));
     const bright = rasterCoverage(lowerScene) >= 0.025 ? regionLightness(lowerScene, guide).bright : 0.84;
     // An underexposed RAW can have plenty of snow without any outright white pixels in the preview.
     const threshold = clamp(bright * 255 - 56, 60, 163);

@@ -69,7 +69,7 @@ async function installSam(download){
   return JSON.parse(r.content[0].text);
  }
  try{
-  await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'haishiba',version:'0.2.2'}});
+  await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'haishiba',version:'0.2.3'}});
   send({method:'notifications/initialized'});
   const status=()=>command('segment.model.status');
   let s=await status();
@@ -97,7 +97,7 @@ async function main(){
  }
  const rl=createInterface({input:process.stdin,output:process.stdout});
  try{
-  const k=(await rl.question('1 選裝 SAM 3 (3.44 GB)\n2 選裝 SegFormer（限非商業研究或評估）\n3 檢查模型\n其他鍵離開 > ')).trim();
+  const k=(await rl.question('1 檢查或補下載內附的 Meta SAM 3 (3.44 GB)\n2 選裝 SegFormer（限非商業研究或評估）\n3 檢查模型\n其他鍵離開 > ')).trim();
   if(k==='3'){rl.close();process.argv[2]='--check';return main()}
   if(!['1','2'].includes(k))return;
   const sam=k==='1';

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#101d20">
-  <title>灰柴照片工作室｜0.2.2</title>
+  <title>灰柴照片工作室｜0.2.3 · SAM 3</title>
   <link rel="stylesheet" href="./studio.css">
   <link rel="stylesheet" href="./library.css">
   <link rel="stylesheet" href="./range-panel.css">
@@ -207,7 +207,7 @@
         <div class="section-top"><h2>遮色片</h2></div>
         <div class="ai-mask-actions" role="group" aria-label="AI 遮色片">
           <button type="button" id="ai-sky" disabled>AI 選天空</button>
-          <button type="button" id="ai-subject" disabled>AI 選主體</button>
+          <button type="button" id="ai-subject" title="由 Meta SAM 3 直接選取主體，再依原圖與景深修邊。未安裝時使用灰柴 AI。" disabled>AI 選主體</button>
         </div>
         <div class="range-actions">
           <button type="button" data-range="depth" disabled>AI 景深</button>
@@ -507,7 +507,7 @@
   <section id="fc-tools">
    <div class="fc-block">
     <div class="fc-label"><b>01　選擇主體</b><span id="fc-model">本機運算</span></div>
-    <select aria-label="選取方式" id="fc-method"><option value="auto">自動判斷主體</option><option value="prompt">SAM 3 文字選取</option><option value="point">SAM 3 點選物件</option><option value="gray">灰柴 AI 主體</option></select>
+    <select aria-label="選取方式" id="fc-method"><option value="auto">自動判斷主體</option><option value="prompt">SAM 3 文字選取</option><option value="point">SAM 3 點選物件</option></select>
     <div id="fc-text"><input id="fc-query" aria-label="物件名稱" maxlength="80" placeholder="輸入人物、背包、tree 等物件名稱"><div id="fc-words" class="fc-row"><button>人物</button><button>背包</button><button>樹木</button><button>花朵</button></div></div>
     <div id="fc-hit" hidden>請在照片上按一下目標物件。</div>
     <button id="fc-scan">預覽選區</button>

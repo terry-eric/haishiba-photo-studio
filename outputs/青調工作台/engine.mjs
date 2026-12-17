@@ -13,7 +13,7 @@ export async function finishRequest(req,res,path){
  };
  const error=(code,msg)=>reply(code,'text/plain; charset=utf-8',msg);
  if(path==='/finish/status'&&req.method==='GET'){
-  return reply(200,'application/json',JSON.stringify({app:'haishiba-one',version:1,release:'0.2.2',engine:'bundled',sam3:samAvailable()}));
+  return reply(200,'application/json',JSON.stringify({app:'haishiba-one',version:1,release:'0.2.3',subjectRefinement:'sam-primary-v3',engine:'bundled',sam3:samAvailable()}));
  }
  if(!methods.has(path))return error(404,'未知功能');
  if(req.method!=='POST'||req.headers.origin!=='http://'+req.headers.host||req.headers['x-studio-lc']!=='1')return error(403,'請從本機工作室操作');

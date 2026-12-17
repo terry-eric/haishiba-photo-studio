@@ -65,13 +65,14 @@ function samples(input,batch){
  if(!files.length)throw Error('沒有照片');
  return files;
 }
-export async function finish(input,exe,signal,op='render'){
- let query;
+export async function finish(input,exe,signal,op='render',withObjects=null){
+ let query,autoSubject=false;
  if(op==='segment'){
   if(!samAvailable())throw Error(samHelp);
   const length=input.readUInt32LE(0);
   if(length>1024||length+4>=input.length)throw Error('請輸入簡短的物件名稱');
-  const {text,point}=JSON.parse(input.subarray(4,4+length).toString());
+  const {text,point,autoSubject:automatic}=JSON.parse(input.subarray(4,4+length).toString());
+  autoSubject=automatic===true;
   if(Array.isArray(point)&&point.length===2&&point.every(n=>Number.isFinite(n)&&n>=0&&n<=1))query={kind:'object',points:[point]};
   else if(typeof text==='string'&&text.trim().length>0&&text.length<=90&&!/[\x00-\x1f]/.test(text))query={kind:'prompt',text:text.trim()};
   else throw Error('請輸入物件名稱或點選照片');
@@ -117,19 +118,29 @@ export async function finish(input,exe,signal,op='render'){
    child.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n');
    const data=async request=>JSON.parse((await request).content[0].text);
    const run=(key,params={})=>data(command(key,params));
-   if(op==='segment'){
+   if(op==='segment'||withObjects){
     const status=await run('segment.model.status');
     if(!status.installed||status.remote||!status.dir||resolve(status.dir).toLowerCase()!==resolve(env.LIGHTCRAFT_SAM3_DIR).toLowerCase())throw Error('SAM 3 檔案有誤，請用 Models.cmd 檢查。');
-    await command('mask.add',{...query,name:'Focus'});
-    const mask=(await data(tool('get_develop',{}))).masks.at(-1);
-    const seg=mask?.components?.[0]?.shape?.seg;
-    if(!seg||!Number.isInteger(seg.side)||seg.side<1||seg.side>1024)throw Error('沒有找到這個物件。請改用簡短英文名詞，或點選主體。');
-    const n=seg.side**2;
-    const logits=inflateRawSync(Buffer.from(seg.data,'base64'),{maxOutputLength:n});
-    if(logits.length!==n)throw Error('SAM 3 回傳的遮罩不完整');
-    const raw=Buffer.alloc(n);
-    for(let i=0;i<n;i++)raw[i]=Math.round(255/(1+Math.exp(-logits.readInt8(i)/8)));
-    return {width:seg.side,height:seg.side,data:raw.toString('base64'),engine:'SAM 3'};
+    async function selectOne(request){
+     signal.throwIfAborted();
+     await command('mask.add',{...request,name:'Focus'});
+     const mask=(await data(tool('get_develop',{}))).masks.at(-1);
+     const seg=mask?.components?.[0]?.shape?.seg;
+     if(!seg||!Number.isInteger(seg.side)||seg.side<1||seg.side>1024)throw Error('沒有找到這個物件。請改用簡短英文名詞，或點選主體。');
+     const n=seg.side**2;
+     const logits=inflateRawSync(Buffer.from(seg.data,'base64'),{maxOutputLength:n});
+     if(logits.length!==n)throw Error('SAM 3 回傳的遮罩不完整');
+     const raw=Buffer.alloc(n);
+     for(let i=0;i<n;i++)raw[i]=Math.round(255/(1+Math.exp(-logits.readInt8(i)/8)));
+     return {width:seg.side,height:seg.side,pixels:raw};
+    }
+    if(withObjects)return await withObjects(point=>selectOne(typeof point==='string'?{kind:'prompt',text:point}:{kind:'object',points:[point]}));
+    const {width:side,pixels:raw}=await selectOne(query);
+    if(autoSubject){
+     const {refineAutoObject}=await import('./segmentation.mjs');
+     return {...await refineAutoObject(input,raw,side),engine:'SAM 3'};
+    }
+    return {width:side,height:side,data:raw.toString('base64'),engine:'SAM 3'};
    }
    if(op==='rank'){
     const list=await data(tool('query_photos',{}));

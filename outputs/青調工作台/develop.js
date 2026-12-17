@@ -166,7 +166,7 @@ function readAiRaster(input) {
   if (!validSize || typeof data !== "string" || data.length !== 4 * Math.ceil(width * height / 3) ||
     !/^[A-Za-z0-9+/]*={0,2}$/.test(data)) return null;
   const scene = ["person", "animal", "vehicle", "water", "architecture", "trees", "mountain"].includes(input.scene) ? input.scene : null;
-  return { width, height, data, scene };
+  return { width, height, data, scene, ...(input.subjectEdge === true ? {subjectEdge:true} : {}) };
 }
 
 function readLocalAdjustments(values) {

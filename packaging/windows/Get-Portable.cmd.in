@@ -1,0 +1,44 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+pushd "%~dp0" || exit /b 1
+set "ZIP=Haishiba-@VERSION@-win-x64.zip"
+set "BASE=https://github.com/terry-eric/haishiba-photo-studio/releases/download/v@VERSION@"
+set "PS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+echo Haishiba @VERSION@ for Windows x64 - includes Meta SAM 3 under the SAM License.
+echo https://github.com/facebookresearch/sam3/blob/main/LICENSE
+echo Downloads missing parts from GitHub, verifies SHA-256 and builds the portable ZIP.
+echo Allow 14 GB free for parts, ZIP and extraction.
+if exist "%ZIP%" goto verify
+call :part 001 @HASH001@ || goto fail
+call :part 002 @HASH002@ || goto fail
+echo Joining volumes...
+"%PS%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$z=$env:ZIP;$f=[IO.File]::Open($z+'.joining','CreateNew');try{foreach($n in '001','002'){$p=[IO.File]::OpenRead($z+'.'+$n);try{$p.CopyTo($f)}finally{$p.Dispose()}}}finally{$f.Dispose()};$s=[IO.File]::OpenRead($z+'.joining');try{$digest=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($s)).Replace('-','')}finally{$s.Dispose()};if($digest -ne '@ZIPHASH@'){throw 'ZIP hash mismatch'};[IO.File]::Move($z+'.joining',$z)"
+if errorlevel 1 goto fail
+goto done
+:verify
+call :check "%ZIP%" @ZIPHASH@ || goto fail
+:done
+echo Verified. Extract %ZIP% to a new folder, then run Haishiba-Public\Haishiba.exe.
+popd
+if /i not "%~1"=="--batch" pause
+exit /b 0
+:part
+if exist "%ZIP%.%1" goto checkpart
+echo Downloading volume %1...
+"%SystemRoot%\System32\curl.exe" -fL --proto "=https" --retry 3 -C - -o "%ZIP%.%1.partial" "%BASE%/%ZIP%.%1"
+if errorlevel 1 exit /b 1
+call :check "%ZIP%.%1.partial" %2 || exit /b 1
+ren "%ZIP%.%1.partial" "%ZIP%.%1" || exit /b 1
+exit /b 0
+:checkpart
+call :check "%ZIP%.%1" %2
+exit /b %errorlevel%
+:check
+echo Verifying %~1...
+"%PS%" -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop';$f=[IO.File]::OpenRead('%~1');try{$digest=[BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($f)).Replace('-','')}finally{$f.Dispose()};if($digest -ne '%2'){exit 1}"
+exit /b %errorlevel%
+:fail
+echo Failed. Check the connection and free space. Move any damaged or .joining files aside before retrying.
+popd
+if /i not "%~1"=="--batch" pause
+exit /b 1

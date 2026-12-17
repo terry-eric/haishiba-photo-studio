@@ -16,7 +16,7 @@ export async function autoLight(bytes,photo,signal=new AbortController().signal,
  let guide=null;
  try{
   const models=await segmentationStatus();
-  if(models.saliency){
+  if(models.sam3||models.saliency){
    const seg=await segmentPhoto('subject',thumb,{...models,sky:false,researchSky:false});
    if(seg.coverage>.002&&seg.coverage<.9)guide={width:seg.width,height:seg.height,pixels:Buffer.from(seg.data,'base64')};
   }

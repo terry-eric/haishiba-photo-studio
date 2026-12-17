@@ -55,6 +55,37 @@ vec2 sourcePoint(vec2 displayPoint) {
   return point;
 }
 
+// Joint upsampling at the actual render point. Use the ungraded source,
+// including RAW presentation, to resolve sub-texel edges in new AI masks.
+vec3 rawPresentation(vec3 value);
+vec3 guideAt(vec2 p) {
+  vec3 inputColor = textureLod(photo,p,0.0).rgb;
+  return rawSource ? encode(rawPresentation(inputColor * rawGain)) : inputColor;
+}
+float subjectEdge(int slot, vec2 p, vec3 base, float a) {
+  if (a < .004 || a > .996) return a;
+  vec2 stepUV = 1.0 / vec2(textureSize(brushes,0).xy);
+  float fg = 10.0, bg = 10.0;
+  for (int j=0; j<8; ++j) {
+    int k = j < 4 ? j : j+1;
+    vec2 dir = vec2(float(k%3-1),float(k/3-1));
+    vec2 q = p + dir * stepUV * 1.55;
+    float other = textureLod(brushes,vec3(q,float(slot)),0.0).r;
+    if (other > .13 && other < .87) continue;
+    vec3 diff = guideAt(q)-base;
+    float d = dot(diff,diff);
+    if (other < .13) bg=min(bg,d);
+    else fg=min(fg,d);
+  }
+  if (max(fg,bg)>3.0) return a;
+  float evidence=(bg-fg)/(fg+bg+.008);
+  float confidence=smoothstep(.18,.80,abs(evidence))*(1.0-smoothstep(.02,.10,min(fg,bg)));
+  // A partial pixel may be hair or a narrow highlight. Only grow a
+  // foreground core when the original mask already supports it.
+  float target = evidence < 0.0 ? 0.0 : 1.0;
+  float strength = evidence < 0.0 ? .94 : .82*smoothstep(.12,.55,a);
+  return mix(a,target,confidence*strength);
+}
 float coverage(int i, vec2 uv, vec3 base) {
   vec4 data = shape[i];
   vec4 g = geometry[i];
@@ -75,6 +106,7 @@ float coverage(int i, vec2 uv, vec3 base) {
     w = 1.0 - mix(along, smoothstep(0.0, 1.0, along), data.z);
   } else if (data.x == 4.0) {
     w = texture(brushes, vec3(uv, float(i))).r;
+    if (g.x < 0.0) w = subjectEdge(i,uv,base,w);
   } else if (data.x == 5.0 && colorKey[i].w >= 0.0) {
     w = 1.0;
   } else if (data.x == 6.0) {
@@ -446,6 +478,8 @@ class PhotoRenderer {
         shape.set([active ? SHAPE_CODE[component.type] : 0, mode, component.feather / 100,
           0.035 + component.colorFeather / 500], partOffset);
         if (component.region) geometry.set(component.region, partOffset);
+        // Raster components do not use shape geometry. Old projects stay unchanged.
+        if (component.ai?.subjectEdge) geometry[partOffset] = -1;
         if (component.type === "light") {
           lights.set([component.lightSize / 200, component.lightSpread / 100,
             component.lightAngle * Math.PI / 180, component.lightDirection / 100], partOffset);

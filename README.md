@@ -1,19 +1,28 @@
 # 灰柴照片工作室
 
-## Windows x64 公開版 0.2.2
+## Windows x64 公開版 0.2.3
 
-[下載 Windows 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/latest) → 完整解壓縮到可寫入的短路徑 → 執行 `Haishiba-Public/Haishiba.exe`。開啟照片即可編輯，從「專案」載入或儲存 `.qingtone`。專案可能包含原圖，分享前請確認內容。執行 `Verify.cmd` 可核對包內檔案。
+[下載 Windows x64 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/tag/v0.2.3) · [一鍵取得完整 ZIP](https://github.com/terry-eric/haishiba-photo-studio/releases/download/v0.2.3/Get-Haishiba-0.2.3-win-x64.cmd)
+
+1. 將 `Get-Haishiba-0.2.3-win-x64.cmd` 存到可寫入的空資料夾並雙擊。Windows 內建 curl 和 PowerShell 會從 GitHub 下載兩段分卷、核對 SHA-256 並合併為 ZIP。建議預留 14 GB。
+2. 完整解壓到新的短路徑，執行 `Haishiba-Public/Haishiba.exe`。可離線啟動，無須再下載 SAM 3。
+3. 若手動下載，將同版 `.zip.001` 和 `.zip.002` 放在一起，使用 7-Zip 開啟 `.001` 解壓，或在同一資料夾執行上述工具離線合併。GitHub 產生的 Source code 只含原始碼。
+
+開啟照片即可編輯，從「專案」載入或儲存 `.qingtone`。專案可能包含原圖，分享前請確認內容。執行 `Verify.cmd` 可核對包內檔案。
 
 需要 Windows x64、WebGL 2 瀏覽器及 [Visual C++ v14 x64 執行階段](https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist/)。啟動程式尚未簽章。使用前可比對 Release 的 SHA-256。舊版請先存檔並從系統匣結束，使用新資料夾啟動。工作室僅監聽本機，資料夾權限及偏好不會跨連接埠自動搬移。
 
-### 同一套程式，按需選裝
+### 內附 Meta SAM 3，可離線選取
 
 Windows 套件內附 Node.js、Python、RAW 解碼器、U²-NetP、CLIP、Depth Anything V2 Small 與 LightCraft 0.23.0 命令列引擎。日常修圖、主體選取、手動遮罩、智慧布光、景深和畫質檢查無需登入 GPT。另接 AI 助手時，請自行確認預覽圖片的傳送範圍。
 
-執行 `Models.cmd`，先讀相應授權再決定是否下載。安裝完成後重開工作室。檢查選裝模型用 `Models.cmd --check`。兩個模型的權重均未隨 ZIP 發布。
+- [SAM 3（Segment Anything Model 3）](https://github.com/facebookresearch/sam3) 由 Meta 開發。本版隨附 [facebook/sam3](https://huggingface.co/facebook/sam3) 原始權重與詞表，由 [LightCraft 0.23.0](https://github.com/storytold/lightcraft/releases/tag/v0.23.0) 在本機執行。使用與散布請遵守 [SAM License](packaging/windows/SAM-LICENSE.txt)，套件內含完整條款 `licenses/SAM-LICENSE.txt`。
+- 主體、天空及指定類別由 SAM 3 直接選取，搭配原圖和景深修邊。自動調色和智慧布光共用選取流程。舊遮罩保持原樣，重選後才會套用新版。可用 `Models.cmd --check` 檢查模型。
+- [NVIDIA SegFormer](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE) 僅供非商業研究或評估，權重未隨附。SAM 3 缺少時保留舊版選取流程。
 
-- [Meta SAM 3](https://github.com/facebookresearch/sam3/blob/main/LICENSE) 約 3.44 GB，透過 LightCraft 下載。供文字及點選物件、自動補光交叉檢查使用。未裝時 CLI 會保留全圖調整並略過需要語意判斷的局部補光。智慧布光可用灰柴主體辨識或既有遮罩。
-- [NVIDIA SegFormer](https://github.com/NVlabs/SegFormer/blob/65fa8cfa9b52b6ee7e8897a98705abf8570f9e32/LICENSE) 限非商業研究或評估。選裝後會用於天空、主體與場景分區。一般使用請維持預設不安裝。
+### 重新打包
+
+從上述 Meta 模型頁依授權取得 `model.safetensors`、`merges.txt`、`vocab.json` 放在同一目錄，或使用已驗證的免安裝版內的 `runtime/lightcraft/LightCraftData/models/sam3`。用 PowerShell 7 x64 執行 `./packaging/windows/Build-Installer.ps1 -SamFrom 'D:\models\sam3'`。打包工具比對三個 SHA-256，再產生完整 ZIP、兩個分卷、下載工具和校驗清單。模型檔僅隨 Release 提供。
 
 ### 開源授權
 

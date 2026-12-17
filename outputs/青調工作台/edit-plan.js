@@ -46,6 +46,12 @@ const planEditor = (() => {
     return data.cache.get(src);
   }
 
+  // Preserve original-pixel guidance only for plain subject selections.
+  // Do not sharpen a user-defined feather, colour range, or geometric limit.
+  function plainSubject(mask) {
+    return mask.source === "subject" && !mask.feather &&
+      Object.keys(mask).every(k => ["source","feather","op"].includes(k));
+  }
   async function maskAlpha(m, data, images, depth = 0) {
     check(depth <= 5, "遮罩組合太深。");
     keys(m, ["source","op","box","points","rgb","colors","samples","tolerance","depth","luminance","softness","feather","invert","combine"]);
@@ -246,7 +252,8 @@ const planEditor = (() => {
       if(layer.mask) {
         const alpha=await maskAlpha(layer.mask,data,images);
         check(alpha.some(v=>v>2), name+" 選區為空，請檢查位置或類別。");
-        mask=readMask({name,type:"ai-region",ai:{width:data.w,height:data.h,data:encodeColorMask(alpha)},
+        mask=readMask({name,type:"ai-region",ai:{width:data.w,height:data.h,data:encodeColorMask(alpha),
+          subjectEdge:plainSubject(layer.mask)},
           rangeRecipe:plan.depthMap && layer.mask.depth ? null : resolveRecipe(layer.mask,data),
           enabled:existing?.enabled, opacity:existing?.opacity, aiGrade:existing?.aiGrade,
           adjustments:existing?.adjustments},id);

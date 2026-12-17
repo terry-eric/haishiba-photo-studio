@@ -27,4 +27,4 @@ Windows 選裝版與本機自備的 SegFormer B0 權重均限非商業研究或�
 
 ## LightCraft 與 SAM 3
 
-Windows 版包含未修改的 [LightCraft 0.23.0 CLI](https://github.com/storytold/lightcraft/tree/v0.23.0)，保留其 NOTICE、MIT、Apache-2.0 與字型授權。crates/segment 僅適用 Apache-2.0。另行下載的 [Meta SAM 3 模型](https://github.com/facebookresearch/sam3/blob/main/LICENSE) 受 SAM License 約束。灰柴的雙授權不會取代這些條款。
+Windows 版包含未修改的 [LightCraft 0.23.0 CLI](https://github.com/storytold/lightcraft/tree/v0.23.0)，保留其 NOTICE、MIT、Apache-2.0 與字型授權。crates/segment 僅適用 Apache-2.0。Windows 免安裝版隨附 [Meta SAM 3](https://github.com/facebookresearch/sam3) 的[原始權重及詞表](https://huggingface.co/facebook/sam3)，由 LightCraft 在本機推論。這些檔案適用 [SAM License](https://github.com/facebookresearch/sam3/blob/main/LICENSE)，完整條款見 `licenses/SAM-LICENSE.txt`。灰柴的雙授權不會取代這些條款。

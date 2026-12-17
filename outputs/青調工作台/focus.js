@@ -98,12 +98,12 @@ async function sam(s,args){
  if(!raster)throw Error('SAM 3 未傳回有效選區');
  return raster;
 }
-async function grey(s){
+async function autoSubject(s){
  const blob=await photoGradePreview(s.source);check(s);
  const res=await fetch('./ai/subject',{method:'POST',body:blob,signal:s.abort.signal});
  const result=await res.json(),raster=readAiRaster(result);
  if(!res.ok||!raster)throw Error(result.error||'沒有偵測到主體，請改為手動指定。');
- return raster;
+ return {...raster,engine:result.engine};
 }
 async function select(s){
  const choice=method.value,word=input.value.trim();let ai,name,engine;
@@ -122,37 +122,8 @@ async function select(s){
   const m=s.layers[Number(choice.slice(6))];ai=renderRaster(s,m);name=m.name;engine='既有遮罩';
  }else{
   note('正在辨識主體與場景…');
-  ai=await grey(s);name='主體';engine='灰柴 AI';
-  if(choice==='auto'&&s.sam3){
-   const key={person:'person',animal:'animal',vehicle:'vehicle',water:'water',architecture:'building',trees:'tree',mountain:'mountain'}[ai.scene];
-   {
-    const ref=decode(ai.data),w=ai.width,h=ai.height;
-    let cx=0,cy=0,sum=0,best=-Infinity,index=0;
-    for(let i=0;i<ref.length;i++){
-     const weight=(ref[i]/255)**3;sum+=weight;cx+=(i%w+.5)*weight;cy+=(Math.floor(i/w)+.5)*weight;
-    }
-    if(!sum)throw Error('無法判斷主體，請輸入物件名稱。');
-    for(let i=0;i<ref.length;i++){
-     const q=ref[i]/255-Math.hypot((i%w+.5-cx/sum)/w,(Math.floor(i/w)+.5-cy/sum)/h);
-     if(q>best){best=q;index=i}
-    }
-    const point=[(index%w+.5)/w,(Math.floor(index/w)+.5)/h];
-    note('正在用 SAM 3 與灰柴交叉檢查輪廓…');
-    try{
-     const other=await sam(s,key?{text:key}:{point});check(s);
-     const bytes=decode(other.data);
-     let overlap=0,union=0,size=0;
-     for(let i=0;i<ref.length;i++){
-      const yy=Math.floor((Math.floor(i/w)+.5)/h*other.height),xx=Math.floor((i%w+.5)/w*other.width);
-      const a=ref[i]>=128,b=bytes[yy*other.width+xx]>=128;
-      overlap+=+(a&&b);union+=+(a||b);size+=+b;
-     }
-     const f=size/ref.length;
-     if(f>.0008&&f<.82&&overlap/union>.34){ai=other;name=key||'主體';engine='灰柴 + SAM 3'}
-     else engine='灰柴 AI 備援';
-    }catch{check(s);engine='灰柴 AI 備援'}
-   }
-  }
+  ai=await autoSubject(s);name='主體';engine=ai.engine||'灰柴 AI';
+
  }
  check(s);
  const target=layer((engine.includes('SAM')?'SAM 3 · ':'選區 · ')+name.slice(0,32),ai);

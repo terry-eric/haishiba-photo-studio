@@ -15,5 +15,8 @@ the executable under runtime/lightcraft. No rights in its trademarks are granted
 For presets, composition references, runtime libraries and bundled models,
 see THIRD_PARTY_NOTICES.md in the studio directory and packaging/windows/
 THIRD-PARTY.txt (第三方授權.txt in the Windows distribution). Their notices
-and license files remain applicable. Optional Meta SAM 3 and NVIDIA SegFormer
-model weights are not in this distribution. Each is subject to its own terms.
+and license files remain applicable. The Windows portable release includes Meta SAM 3 weights and tokenizer files
+under the SAM License (licenses/SAM-LICENSE.txt).
+https://github.com/facebookresearch/sam3
+https://huggingface.co/facebook/sam3
+NVIDIA SegFormer is optional and its weights are not included.
