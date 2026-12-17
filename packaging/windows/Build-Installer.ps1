@@ -1,6 +1,6 @@
 # PowerShell 7+, x64. With no parameters builds the portable Windows release.
 param(
-    [ValidateSet('0.2.0')][string]$Version = '0.2.0',
+    [ValidateSet('0.2.1')][string]$Version = '0.2.1',
     [string]$Iscc,
     [string]$RuntimeFrom,
     [string]$OutputDirectory
@@ -46,7 +46,12 @@ if ($RuntimeFrom) {
         "$name $($hashes[$name])`n"
     }
     $bytes = [Text.Encoding]::UTF8.GetBytes(($lines -join ''))
-    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -ne '6c25b8b6df753d773d001749fae8590895b58037377d627e7695fc66ae541586') {throw 'Unsupported dependency cache. Omit -RuntimeFrom to download dependencies.'}
+    $acceptedCaches = @(
+        '6c25b8b6df753d773d001749fae8590895b58037377d627e7695fc66ae541586'
+        '771b1d8a071eab4ab083ba73b8076302cfc411f2c5aff54b6db858fed1fd3079' # Published v0.2.0 Windows x64 ZIP
+        '40a90f26dc9bf15710bf53e24d6288129911589fc812805522c3e8edccd28416' # v0.2.1, CRLF in SAM-LICENSE.txt
+    )
+    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -notin $acceptedCaches) {throw 'Unsupported dependency cache. Omit -RuntimeFrom to download dependencies.'}
     foreach ($name in $names) {
         $target = Join-Path $Payload $name
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($target))
@@ -186,7 +191,15 @@ $appFiles = @(
 )
 foreach ($file in $appFiles) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination $Web -Recurse }
 foreach ($name in 'LICENSE','LICENSE-MIT','LICENSE-APACHE','NOTICE','precision.md') {Copy-Item -LiteralPath (Join-Path $Repo $name) -Destination $Payload}
-foreach ($name in 'HaishibaCli.cmd','Verify.cmd','Models.cmd','使用說明.txt') {Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Payload}
+# Only the reviewed public skill is shipped. Never package an installed user profile.
+$skillDir = 'skills/haishiba-photo-studio'
+foreach ($doc in 'SKILL.md','references/edit-decisions.md','references/precision.md','references/relighting.md') {
+    $dest = Join-Path $Payload "$skillDir/$doc"
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))
+    Copy-Item -LiteralPath (Join-Path $Repo "$skillDir/$doc") -Destination $dest
+}
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'install-skill.mjs') -Destination (Join-Path $Payload 'runtime/install-skill.mjs')
+foreach ($name in 'HaishibaCli.cmd','Verify.cmd','InstallSkill.cmd','Models.cmd','使用說明.txt') {Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Payload}
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'SAM-LICENSE.txt') -Destination $Licenses
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'THIRD-PARTY.txt') -Destination (Join-Path $Payload '第三方授權.txt')
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'optional-models.mjs') -Destination (Join-Path $Payload 'runtime/models.mjs')
@@ -217,6 +230,8 @@ try {
         [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,(Join-Path $Payload $name),"Haishiba-Public/$name",[IO.Compression.CompressionLevel]::Fastest)
     }
 } finally { $zip.Dispose() }
+$zipHash = (Get-FileHash -LiteralPath $asset -Algorithm SHA256).Hash.ToLowerInvariant()
+"$zipHash  $([IO.Path]::GetFileName($asset))" | Set-Content -LiteralPath "$asset.sha256" -Encoding ascii
 Write-Output $asset
 if ($Iscc) {
     $Asset = Join-Path $Output "HaishibaPhotoStudio-$Version-win-x64-setup.exe"

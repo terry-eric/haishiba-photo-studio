@@ -7,7 +7,7 @@ using System.Windows.Forms;
 
 internal static class Launcher
 {
-    private const string Title = "灰柴照片工作室 0.2.0";
+    private const string Title = "灰柴照片工作室 0.2.1";
     private const string Url = "http://127.0.0.1:47916/";
     private const string MutexName = @"Local\HaishibaOne-Desktop";
     private const string StopName = @"Local\HaishibaOne-Stop";

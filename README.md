@@ -1,6 +1,6 @@
 # 灰柴照片工作室
 
-## Windows x64 公開版 0.2.0
+## Windows x64 公開版 0.2.1
 
 [下載 Windows 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/latest) → 完整解壓縮到可寫入的短路徑 → 執行 `Haishiba-Public/Haishiba.exe`。開啟照片即可編輯，從「專案」載入或儲存 `.qingtone`。專案可能包含原圖，分享前請確認內容。執行 `Verify.cmd` 可核對包內檔案。
 
@@ -33,9 +33,9 @@ App 的「構圖 Skill 與來源」內附 Photo Composition Critic 原文及 MIT
 
 ## Codex 修圖 Skill
 
-[灰柴修圖 Skill](skills/haishiba-photo-studio/SKILL.md) 可搭配本機工作室進行分步調色、局部遮罩和版本比較。這份 Skill 隨原始碼提供，與 Windows 程式分開安裝。
+Windows 免安裝版已內附[灰柴修圖 Skill](skills/haishiba-photo-studio/SKILL.md)。只用灰柴工作室可以直接開啟程式。想讓 Codex 協助修圖，完整解壓縮後**雙擊 `Haishiba-Public\InstallSkill.cmd`**，完成後重啟 Codex 並開新對話。安裝使用內附的 Node.js，不需連網，也不修改 MCP 設定。
 
-在有完整儲存庫的電腦上，將 [`skills/haishiba-photo-studio`](skills/haishiba-photo-studio) 整個資料夾（含 `references`）複製到 Codex 的 skills 目錄，預設為 `~/.codex/skills/`。若已有同名個人版，先比對內容，保留自己的設定。重新啟動 Codex，指定照片與灰柴安裝位置即可使用。
+安裝位置預設為 `%USERPROFILE%\.codex\skills\haishiba-photo-studio`，也支援自訂 `CODEX_HOME`。搬移免安裝資料夾後請重新執行。內容與位置相同會直接略過。遇到已有的不同版本，按 Enter 保留原版，輸入 Y 才會先將整個舊資料夾備份到 Codex 目錄下的 `skill-backups` 再更新。
 
 - **一般調色**　「用灰柴把這張修得更有深度，保留白毛細節。」會沿用現場光向。
 - **模擬打光**　「只幫這張從右上方加一道窗光，跟原版並排。」會另存標明模擬打光的版本。

@@ -1,11 +1,12 @@
 灰柴照片工作室　Windows x64 公開版
-2026-12-16
+0.2.1 · 2026-12-17
 
 開始使用
 1. 若拿到 ZIP，請先完整解壓縮到可寫入的短路徑。請保留整個 Haishiba-Public 資料夾，單獨複製 Haishiba.exe 無法啟動。
 2. 雙擊 Haishiba.exe，在本機瀏覽器開啟灰柴。已有工作室時，再次雙擊可開啟新分頁。開啟照片或從「專案」載入 .qingtone。智慧布光和分析與精修均在頂端工具列。
 3. 要保留可編輯圖層，請從「專案」儲存 .qingtone。請另外保留原圖。瀏覽器分頁關閉前先存檔。
 4. 右下角系統匣的灰柴圖示可重新開啟或結束工作室。搬移整個資料夾前請先結束工作室。
+5. 搭配 Codex 修圖時，可雙擊 InstallSkill.cmd 安裝灰柴 Skill，詳見下方「Codex 修圖 Skill」。
 
 本版內附 LightCraft 0.23.0 CLI、U²-NetP、CLIP、Depth Anything V2 Small、Node.js 與 Python。需要 Windows x64、WebGL 2 瀏覽器與 Visual C++ v14 x64 執行階段。程式在 http://127.0.0.1:47916/ 執行。
 選裝模型前請先閱讀隨附授權，執行 Models.cmd，選擇 SAM 3 或限非商業研究評估的 SegFormer。未安裝時仍可使用灰柴主體辨識、手動遮罩和智慧布光。安裝後重新開啟工作室。
@@ -55,6 +56,12 @@ LightCraft 整合說明請見 https://github.com/storytold/lightcraft/blob/v0.23
 配對複查可使用 .\HaishibaCli.cmd quality --plan pairs.json --output-dir .\paired-01
 pairs.json 可列 1 至 30 組，路徑以清單所在資料夾為準。before 和 after 必須是同構圖同尺寸的照片。project 可指定對應的灰柴專案。point 可指定成品上的水平與垂直位置，範圍 0 至 1。trial 為 true 時，若發現明顯噪點，另存 trial-編號.png 供複查。範例如下
 [{"before":"before.png","after":"after.png","project":"edit.qingtone","trial":true}]
+
+Codex 修圖 Skill（選用）
+1. 完整解壓縮後，雙擊同層的 InstallSkill.cmd。使用內附的 Node.js 離線安裝，不需系統管理員權限。只使用工作室時可跳過。
+2. 預設安裝到 %USERPROFILE%\.codex\skills\haishiba-photo-studio。若有設定 CODEX_HOME，則改用該目錄下的 skills。安裝會記錄這份免安裝版的位置，搬移後請重新執行。
+3. 已裝相同內容及路徑時不重複寫入。遇到不同版本或個人修改時，按 Enter 保留原版。輸入 Y 才會將舊資料夾完整備份在 Codex 目錄下的 skill-backups，再安裝新版。可從畫面顯示的位置取回原版。
+4. 重啟 Codex 後開新對話，試說「用灰柴幫我修這張照片」。模擬打光只在明確指定時使用。安裝 Skill 不會安裝 Codex、修改 MCP 設定或變更照片。
 
 Codex 與即時編輯
 啟動公開版，開啟照片或專案，確認已連接 CLI。舊分頁請先儲存，再用新版分頁開啟。AI 不會跨分頁自行選取專案。開啟的對話框會阻止 AI 變更編輯。
