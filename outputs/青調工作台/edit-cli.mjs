@@ -9,7 +9,7 @@ import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { localControlToken } from "./control-auth.mjs";
 
-async function readPlan(path) {
+export async function readPlan(path) {
   if (!path || (await stat(path)).size > 1_000_000) throw Error("請指定 --plan JSON 檔（最多 1 MB）。");
   const config = JSON.parse((await readFile(path, "utf8")).replace(/^\uFEFF/, ""));
   const plan = config?.mask ? { layers: [config] } : config;
@@ -80,7 +80,7 @@ function browserPath() {
 }
 
 // Isolated one-photo session. No user profile, library, persistent control token or shared port.
-export async function runEditCli({ action, argument, values, port, liveRequest }) {
+export async function runEditCli({ action, argument, values, port, liveRequest, preparedPlan }) {
   if (values.mask !== undefined && action !== "export") throw Error("--mask 只適用於 export。");
   if (action !== "edit") {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error("連接埠無效。");
@@ -95,7 +95,7 @@ export async function runEditCli({ action, argument, values, port, liveRequest }
   if (!info.isFile() || !info.size || info.size > 250000000) throw Error("照片或專案檔無效或過大。");
   const automatic=values["auto-light"];
   if(values.insights&&/\.qingtone$/i.test(input))throw Error("--insights 請使用原始照片，避免專案裁切錯位");
-  let plan=automatic?null:values.loop&&!values.plan?{plan:{},images:{}}:await readPlan(values.plan),targets;
+  let plan=automatic?null:values.loop&&!values.plan?{plan:{},images:{}}:(preparedPlan ?? await readPlan(values.plan)),targets;
   const destination = resolve(values["output-dir"]);
   if (existsSync(destination)) throw Error("為保留先前成果，請指定尚不存在的輸出資料夾。");
   await mkdir(dirname(destination),{recursive:true});

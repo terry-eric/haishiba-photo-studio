@@ -1,6 +1,6 @@
 # PowerShell 7+, x64. See README.md for SAM 3 inputs.
 param(
-    [ValidateSet('0.2.3')][string]$Version = '0.2.3',
+    [ValidateSet('0.2.4')][string]$Version = '0.2.4',
     [string]$Iscc,
     [string]$RuntimeFrom,
     [string]$SamFrom,
@@ -131,6 +131,7 @@ $source = Join-Path $Repo 'outputs/青調工作台'
 $appFiles = @(
     'ai-controls.js',
     'auto-light.mjs',
+    'batch-edit.mjs',
     'cli.mjs',
     'control-auth.mjs',
     'control-server.mjs',

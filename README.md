@@ -1,10 +1,10 @@
 # 灰柴照片工作室
 
-## Windows x64 公開版 0.2.3
+## Windows x64 公開版 0.2.4
 
-[下載 Windows x64 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/tag/v0.2.3) · [一鍵取得完整 ZIP](https://github.com/terry-eric/haishiba-photo-studio/releases/download/v0.2.3/Get-Haishiba-0.2.3-win-x64.cmd)
+[下載 Windows x64 免安裝版](https://github.com/terry-eric/haishiba-photo-studio/releases/tag/v0.2.4) · [一鍵取得完整 ZIP](https://github.com/terry-eric/haishiba-photo-studio/releases/download/v0.2.4/Get-Haishiba-0.2.4-win-x64.cmd)
 
-1. 將 `Get-Haishiba-0.2.3-win-x64.cmd` 存到可寫入的空資料夾並雙擊。Windows 內建 curl 和 PowerShell 會從 GitHub 下載兩段分卷、核對 SHA-256 並合併為 ZIP。建議預留 14 GB。
+1. 將 `Get-Haishiba-0.2.4-win-x64.cmd` 存到可寫入的空資料夾並雙擊。Windows 內建 curl 和 PowerShell 會從 GitHub 下載兩段分卷、核對 SHA-256 並合併為 ZIP。建議預留 14 GB。
 2. 完整解壓到新的短路徑，執行 `Haishiba-Public/Haishiba.exe`。可離線啟動，無須再下載 SAM 3。
 3. 若手動下載，將同版 `.zip.001` 和 `.zip.002` 放在一起，使用 7-Zip 開啟 `.001` 解壓，或在同一資料夾執行上述工具離線合併。GitHub 產生的 Source code 只含原始碼。
 
@@ -103,6 +103,26 @@ HaishibaCli.cmd crop --ratio 1:1 --output-dir ".\square" ".\IMG_01.JPG" ".\IMG_0
 ```
 
 裁切在本機完成，不需要工作室分頁或 AI 模型。輸出需指定新資料夾，若中途失敗可以用同一路徑重試。要逐張移動主體位置時，可在工作室使用手動裁切。
+
+## CLI 批次精修
+
+先準備 JSON 清單，明確指定每張照片與它的精修計畫（相對路徑以清單所在資料夾為準）。支援單張精修原有的 RAW、一般相片及 .qingtone 格式；同一份全圖調整計畫可以重用。有裁切或遮色片時須逐張建立各自計畫，避免誤用另一張照片的遮罩。
+
+~~~json
+[
+  {"input":"IMG_01.CR3","plan":"grade.json"},
+  {"input":"IMG_02.CR3","plan":"grade.json"},
+  {"input":"IMG_03.jpg","plan":"third-mask.json"}
+]
+~~~
+
+~~~powershell
+HaishibaCli.cmd batch-edit --plan batch.json --output-dir .\check --dry-run
+HaishibaCli.cmd batch-edit --plan batch.json --output-dir .\proof --preview-only
+HaishibaCli.cmd batch-edit --plan batch.json --output-dir .\final
+~~~
+
+先以 dry-run 檢查清單、路徑及計畫檔，不會建立輸出，也不代表已完成解碼、遮罩或渲染。preview-only 只保存預覽；正式輸出每張完整像素 PNG、可編輯專案及報告，使用新資料夾保存前一輪。批次依順序在獨立本機工作室執行，不影響原分頁或原檔。逐張錯誤寫入總 report.json，其餘照片繼續；任一失敗時 CLI 回傳非零狀態。失敗照片請單獨將清單縮小後使用新資料夾重跑。
 
 ## FastLoop 互動精修
 

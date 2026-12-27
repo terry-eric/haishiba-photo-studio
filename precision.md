@@ -10,6 +10,8 @@ Windows 在安裝目錄呼叫 `HaishibaCli.cmd`。開發版用 `node cli.mjs`。
 - `export --output result.png` 匯出完整像素，`export --output edit.qingtone` 匯出含原圖的可編輯專案。兩者都可直接匯出精修預覽。使用新檔名，保護原檔。不要上傳含私人照片的編輯檔。
 - 直接交付檔案、舊版服務還在執行或需要避開使用者目前編輯時，可用 `edit input.jpg --plan plan.json --output-dir take01`。獨立開啟暫時的本機工作室，需要 Chrome 或 Edge，不操作原分頁。輸出目錄須為新目錄。產生 preview.jpg、result.png、edit.qingtone 和 report.json。加 `--preview-only` 僅產生預覽和報告。可改用 RAW 或 .qingtone。空計畫 `{}` 可用於重開原編輯檔驗證。查看回傳檔案、遮罩邊緣和實際像素，計時區分計畫設計與 CLI 執行。
 
+- 支援 batch-edit 的版本可用同一清單批次精修多張照片：`HaishibaCli.cmd batch-edit --plan batch.json --output-dir check --dry-run`。清單為 `[{"input":"a.CR3","plan":"a.json"},{"input":"b.CR3","plan":"b.json"}]`，路徑相對清單。先用 dry-run 檢查清單與檔案，再加 --preview-only 另存預覽；逐張核對畫面後使用新目錄正式匯出。全圖計畫可以共用；裁切或遮罩計畫須逐張建立。核對總 report.json 的每筆 status 和 error；失敗也不影響其他照片，重試只列失敗項並指定新目錄。未支援此指令的舊版用逐張 edit。
+
 ## 景深、明度與取色
 
 - 從遮色片面板選 AI 景深、明度範圍或多點取色。在未裁切原圖點選取樣，查看紅色覆蓋、灰階資訊或黑白遮罩，再新增一層或與目前遮色片取交集、相加、相減。面板預覽的是這個範圍本身，套用後檢查整層。需要修改時選對基礎或附加範圍，按「重新調整範圍」。單純的範圍保留參數與點陣結果，CLI 複合條件及自備深度圖的範圍保留點陣，請一併保留原計畫和外部圖。
